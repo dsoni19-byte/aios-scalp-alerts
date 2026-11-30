@@ -53,7 +53,7 @@ WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 32))}
 HANDOFF_AT = (12, 5)
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
-TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_ist", "atp", "volume", "total_sell_qty",
+TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_raw_utc", "atp", "volume", "total_sell_qty",
              "total_buy_qty", "oi", "day_open", "day_high", "day_low"] + \
             [f"{s}{k}{i}" for i in range(1, 6) for s in ("bid", "ask") for k in ("_px", "_qty", "_ord")]
 
@@ -176,7 +176,8 @@ class Recorder:
         if not info or not p:
             return None
         ltp, ltq, ltt, atp, vol, tsell, tbuy, oi, d_open, d_high, d_low, depth = p
-        # Dhan sends LTT as IST wall-clock epoch (same convention as its candles; see INC-20261012-44): read it as UTC.
+        # LTT epoch convention UNRESOLVED (2026-11-30 test: rendered as UTC it read 10:09:59 for the last close packet,
+        # i.e. 15:39:59 IST if true epoch). Stored as the raw epoch rendered in UTC, column ltt_raw_utc; receive time is the clock.
         ltt_s = dt.datetime.fromtimestamp(ltt, dt.timezone.utc).strftime("%H:%M:%S") if ltt > 0 else ""
         row = [now().strftime("%H:%M:%S.%f")[:-3], seg, sid, info["symbol"], round(ltp, 2), ltq, ltt_s, round(atp, 2),
                vol, tsell, tbuy, oi, round(d_open, 2), round(d_high, 2), round(d_low, 2)]
