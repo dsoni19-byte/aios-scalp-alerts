@@ -1,0 +1,72 @@
+name: orderflow-recorder
+
+# Records the Dhan live feed (index futures, Full packets) during market hours and commits it ENCRYPTED.
+# Public repository = free Actions minutes. Part 1 (09:08-12:20 IST) is started by an external cron dispatch at
+# about 09:00 IST; part 1 itself dispatches part 2 (12:10-15:32 IST) at 12:05, so the day is covered in two jobs
+# (a single job is capped at 6 hours). Recording only, never orders.
+on:
+  workflow_dispatch:
+    inputs:
+      part:
+        description: "1 = morning (09:08-12:20), 2 = afternoon (12:10-15:32)"
+        default: "1"
+      force:
+        description: "1 = ignore the clock and record MINUTES minutes now (testing)"
+        default: "0"
+      minutes:
+        description: "with force=1: minutes to record"
+        default: "3"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: orderflow-part-${{ inputs.part }}
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 230
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r orderflow/requirements.txt
+      - name: fetch the encrypted Dhan token (kept current by the private token-keeper repo)
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+        run: |
+          mkdir -p state
+          gh api -H "Accept: application/vnd.github.raw" repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc > state/token.enc
+          test -s state/token.enc
+      - name: record
+        id: rec
+        continue-on-error: true
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+          REPO_TOKEN: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          PART: ${{ inputs.part }}
+          FORCE: ${{ inputs.force }}
+          MINUTES: ${{ inputs.minutes }}
+          HANDOFF_DISPATCH: ${{ inputs.force == '1' && '0' || '1' }}
+        run: python orderflow/orderflow_recorder.py
+      - name: commit encrypted files
+        if: always()
+        run: |
+          rm -rf state work
+          git config user.name "orderflow-recorder"
+          git config user.email "orderflow-recorder@users.noreply.github.com"
+          git add data/orderflow || true
+          if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
+          git commit -m "orderflow: $(TZ=Asia/Kolkata date +%Y-%m-%d) part ${{ inputs.part }}"
+          for i in 1 2 3 4 5; do git pull --rebase --autostash && git push && break || sleep 7; done
+      - name: fail the run if recording failed
+        if: steps.rec.outcome == 'failure'
+        run: exit 1
