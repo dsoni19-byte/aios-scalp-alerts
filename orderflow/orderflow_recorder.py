@@ -189,6 +189,7 @@ class Recorder:
             self.maybe_handoff()
             try:
                 tok, cid = dhan_token()
+                log(f"credentials: client_id length {len(cid)} digits={cid.isdigit()}, token length {len(tok)}")
                 # 2026-11-30 test: query string alone was refused "HTTP 400 Client-id is missing"; send headers too
                 ws = websocket.create_connection(FEED_URL.format(tok=tok, cid=cid), timeout=30,
                                                  header=[f"client-id: {cid}", f"access-token: {tok}"])
