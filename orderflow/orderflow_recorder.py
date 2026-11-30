@@ -225,8 +225,12 @@ class Recorder:
             except Exception as e:  # noqa: BLE001 - every failure is logged as a gap, then retried
                 if not self.down_since:
                     self.down_since = now().isoformat(timespec="seconds")
-                self.events.append([now().isoformat(timespec="seconds"), f"error {type(e).__name__}: {str(e)[:120]}"])
-                log(f"feed error {type(e).__name__}; retry in {backoff}s")
+                detail = ""
+                if isinstance(e, websocket.WebSocketBadStatusException):  # handshake refused: status + body, never the URL
+                    body = (getattr(e, "resp_body", b"") or b"")[:200]
+                    detail = f" HTTP {getattr(e, 'status_code', '?')} {body.decode('utf-8', 'replace') if isinstance(body, bytes) else body}"
+                self.events.append([now().isoformat(timespec="seconds"), f"error {type(e).__name__}{detail}"])
+                log(f"feed error {type(e).__name__}{detail}; retry in {backoff}s")
                 if backoff >= 30:
                     refetch_token_file()
                 time.sleep(backoff)
@@ -355,7 +359,7 @@ def main():
     if rec.gaps and not force:
         alert(f"Order-flow recorder part {part} {today}: {len(rec.gaps)} feed gap(s) recorded: "
               + "; ".join(f"{g[0][11:16]}-{g[1][11:16]}" for g in rec.gaps[:5]))
-    if empty and not force:
+    if empty:  # also in a test run: zero packets is never a success
         sys.exit(1)
 
 
