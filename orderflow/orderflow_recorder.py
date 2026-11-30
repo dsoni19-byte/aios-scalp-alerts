@@ -91,7 +91,13 @@ def dhan_token():
     tok = os.environ.get("DHAN_TOKEN", "").strip()
     if not tok:
         tok = fernet().decrypt(open(os.path.join("state", "token.enc"), "rb").read()).decode().strip()
-    return tok, os.environ["DHAN_CLIENT_ID"].strip()
+    try:  # the client id is inside the token (same method as scalp_trap_alert.py); the repo has no DHAN_CLIENT_ID secret
+        import base64
+        p = tok.split(".")[1]
+        cid = str(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))).get("dhanClientId") or "")
+    except Exception:  # noqa: BLE001
+        cid = ""
+    return tok, cid or os.environ.get("DHAN_CLIENT_ID", "").strip()
 
 
 def resolve_futures(today):
