@@ -43,7 +43,7 @@ import websocket  # websocket-client
 
 IST = ZoneInfo("Asia/Kolkata")
 SCRIP_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
-FEED_URL = "wss://api-feed.dhan.co?version=2&token={tok}&clientId={cid}&authType=2"
+FEED_URL = "wss://api-feed.dhan.co/?version=2&token={tok}&clientId={cid}&authType=2"
 SEG_NAME = {"NSE": "NSE_FNO", "BSE": "BSE_FNO"}
 SEG_CODE = {2: "NSE_FNO", 8: "BSE_FNO"}  # Dhan annexure exchange-segment codes
 UNDERLYINGS = (("BANKNIFTY", "NSE"), ("NIFTY", "NSE"), ("SENSEX", "BSE"))
@@ -189,7 +189,9 @@ class Recorder:
             self.maybe_handoff()
             try:
                 tok, cid = dhan_token()
-                ws = websocket.create_connection(FEED_URL.format(tok=tok, cid=cid), timeout=30)
+                # 2026-11-30 test: query string alone was refused "HTTP 400 Client-id is missing"; send headers too
+                ws = websocket.create_connection(FEED_URL.format(tok=tok, cid=cid), timeout=30,
+                                                 header=[f"client-id: {cid}", f"access-token: {tok}"])
                 lst = [{"ExchangeSegment": i["segment"], "SecurityId": str(i["security_id"])} for i in self.ins.values()]
                 ws.send(json.dumps({"RequestCode": 21, "InstrumentCount": len(lst), "InstrumentList": lst}))
                 self.events.append([now().isoformat(timespec="seconds"), "connected + subscribed full packets"])
