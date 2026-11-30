@@ -1,0 +1,363 @@
+"""Order-flow recorder: records the Dhan live feed (Full packets) for index FUTURES during market hours, in the cloud.
+
+Why futures: an index has no traded volume; BANKNIFTY / NIFTY / SENSEX futures do.  Dhan's API has NO historical
+order-flow endpoint (checked 2026-11-30 in docs.dhanhq.co/docs-export.md), so the only way to get order flow is to
+record it live from today onward.
+
+What is stored per packet (one CSV row): receive time, instrument, LTP, LTQ, LTT, volume (cumulative), ATP, OI,
+total buy / sell quantity (pending orders in the book, NOT executed trades), best 5 bid/ask price+qty+orders.
+At the end of the run a 1-minute order-flow table is derived from it (see build_orderflow): traded quantity per
+packet = increase of cumulative volume, classified BUY if the trade price >= previous best ask, SELL if <= previous
+best bid, otherwise by the tick rule (up = buy, down = sell, unchanged = previous side).  This is an APPROXIMATION:
+the feed is a stream of snapshots, not every single exchange trade; the classification method is stated in the
+output so it is never mistaken for exchange-reported aggressor data.
+
+Gaps: every disconnect / reconnect is written to the gaps file with start and end time, so a missing stretch is
+always visible and never silently treated as "no trading".
+
+Files (all Fernet-encrypted with TOKEN_ENC_KEY before they are committed, because the repository is public and
+exchange data must not be redistributed):
+  data/orderflow/<date>/part<N>_ticks.csv.gz.enc       raw packets
+  data/orderflow/<date>/part<N>_orderflow_1min.csv.gz.enc  derived 1-minute buy/sell volume, delta, POC
+  data/orderflow/<date>/part<N>_gaps.json.enc          instruments, connection log, gaps, counts
+Desktop: python orderflow_decrypt.py <date>  (needs TOKEN_ENC_KEY in the environment).
+
+Env: DHAN_CLIENT_ID, TOKEN_ENC_KEY, state/token.enc (fetched by the workflow), GH_TOKEN (keeper read, to re-fetch
+the token after a renewal), PART (1 or 2), FORCE=1 (ignore clock, testing), MINUTES (with FORCE: record N minutes),
+TELEGRAM_BOT_TOKEN + SCALPING_CHAT_ID (optional, failure alert only), HANDOFF_DISPATCH=1 (part 1 starts part 2).
+"""
+import csv
+import datetime as dt
+import gzip
+import io
+import json
+import os
+import struct
+import subprocess
+import sys
+import time
+from zoneinfo import ZoneInfo
+
+import requests
+import websocket  # websocket-client
+
+IST = ZoneInfo("Asia/Kolkata")
+SCRIP_URL = "https://images.dhan.co/api-data/api-scrip-master.csv"
+FEED_URL = "wss://api-feed.dhan.co?version=2&token={tok}&clientId={cid}&authType=2"
+SEG_NAME = {"NSE": "NSE_FNO", "BSE": "BSE_FNO"}
+SEG_CODE = {2: "NSE_FNO", 8: "BSE_FNO"}  # Dhan annexure exchange-segment codes
+UNDERLYINGS = (("BANKNIFTY", "NSE"), ("NIFTY", "NSE"), ("SENSEX", "BSE"))
+HOLIDAYS = {"2026-12-25"}  # NSE 2026 list remainder; add the 2027 list in December (same as the other cloud alerts)
+# part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:32 (10-minute overlap so the hand-over leaves no hole)
+WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 32))}
+HANDOFF_AT = (12, 5)
+OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
+
+TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_ist", "atp", "volume", "total_sell_qty",
+             "total_buy_qty", "oi", "day_open", "day_high", "day_low"] + \
+            [f"{s}{k}{i}" for i in range(1, 6) for s in ("bid", "ask") for k in ("_px", "_qty", "_ord")]
+
+
+def log(m):
+    print(dt.datetime.now(IST).strftime("%H:%M:%S"), m, flush=True)
+
+
+def now():
+    return dt.datetime.now(IST)
+
+
+def fernet():
+    from cryptography.fernet import Fernet
+    return Fernet(os.environ["TOKEN_ENC_KEY"].strip().encode())
+
+
+def refetch_token_file():
+    """After the keeper renews the Dhan token the old one dies; pull the current encrypted token again."""
+    if not os.environ.get("GH_TOKEN"):
+        return False
+    try:
+        out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                              "repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc"],
+                             capture_output=True, timeout=60)
+        if out.returncode == 0 and out.stdout:
+            open(os.path.join("state", "token.enc"), "wb").write(out.stdout)
+            return True
+    except Exception as e:  # noqa: BLE001 - logged, caller retries
+        log(f"token re-fetch failed: {type(e).__name__}")
+    return False
+
+
+def dhan_token():
+    tok = os.environ.get("DHAN_TOKEN", "").strip()
+    if not tok:
+        tok = fernet().decrypt(open(os.path.join("state", "token.enc"), "rb").read()).decode().strip()
+    return tok, os.environ["DHAN_CLIENT_ID"].strip()
+
+
+def resolve_futures(today):
+    """Near-month and next-month index futures from the Dhan scrip master (fails loudly if not found)."""
+    r = requests.get(SCRIP_URL, timeout=120)
+    r.raise_for_status()
+    rows = csv.DictReader(io.StringIO(r.content.decode("utf-8", "replace")))
+    cands = {}
+    for row in rows:
+        if row.get("SEM_INSTRUMENT_NAME") != "FUTIDX" or row.get("SEM_SEGMENT") != "D":
+            continue
+        sym = row.get("SEM_TRADING_SYMBOL") or ""
+        und = sym.split("-")[0]
+        exch = row.get("SEM_EXM_EXCH_ID")
+        if (und, exch) not in UNDERLYINGS:
+            continue
+        exp = (row.get("SEM_EXPIRY_DATE") or "")[:10]
+        if exp < today:
+            continue
+        cands.setdefault(und, []).append((exp, row["SEM_SMST_SECURITY_ID"], sym, SEG_NAME[exch]))
+    picked = []
+    for und, exch in UNDERLYINGS:
+        lst = sorted(cands.get(und, []))
+        if not lst:
+            raise SystemExit(f"no future found for {und} in the scrip master")
+        picked += lst[:2]  # near + next month (roll safety on expiry week)
+    return [{"expiry": e, "security_id": s, "symbol": y, "segment": g} for e, s, y, g in picked]
+
+
+def parse_full(b):
+    """Full packet (code 8), little-endian, layout from docs.dhanhq.co Live Market Feed."""
+    if len(b) < 162:
+        return None
+    ltp, ltq, ltt, atp, vol, tsell, tbuy, oi = struct.unpack_from("<fhifiiii", b, 8)
+    d_open, _d_close, d_high, d_low = struct.unpack_from("<ffff", b, 46)
+    depth = []
+    for i in range(5):
+        bq, aq, bo, ao, bp, ap = struct.unpack_from("<iihhff", b, 62 + 20 * i)
+        depth.append((bp, bq, bo, ap, aq, ao))
+    return ltp, ltq, ltt, atp, vol, tsell, tbuy, oi, d_open, d_high, d_low, depth
+
+
+PACKET_SIZE = {1: 16, 2: 16, 4: 50, 5: 12, 6: 16, 7: 8, 8: 162, 50: 10}  # by feed response code (docs annexure)
+STALL_SECONDS = 120  # connected but silent this long during the window = treat as dead and reconnect
+
+
+class Recorder:
+    def __init__(self, instruments, part, end_at, raw_path):
+        self.ins = {(i["segment"], str(i["security_id"])): i for i in instruments}
+        self.part, self.end_at = part, end_at
+        self.day = now().strftime("%Y-%m-%d")
+        self.raw = gzip.open(raw_path, "wt", newline="")   # runner workspace only; encrypted copy is what gets committed
+        self.writer = csv.writer(self.raw)
+        self.writer.writerow(TICK_COLS)
+        self.rows = []        # slim copy for the order-flow build: (recv, symbol, ltp, volume, bid1, ask1)
+        self.n = 0
+        self.last_data = time.monotonic()
+        self.counts = {i["symbol"]: 0 for i in instruments}
+        self.events = []      # connection log
+        self.gaps = []        # [start, end, reason]
+        self.down_since = None
+        self.handed_off = False
+
+    def on_packet(self, b):
+        code = b[0]
+        if code == 50:
+            reason = struct.unpack_from("<h", b, 8)[0] if len(b) >= 10 else -1
+            self.events.append([now().isoformat(timespec="seconds"), f"server disconnect code {reason}"])
+            return reason
+        if code != 8:
+            return None
+        seg = SEG_CODE.get(b[3])
+        sid = str(struct.unpack_from("<i", b, 4)[0])
+        info = self.ins.get((seg, sid))
+        p = parse_full(b)
+        if not info or not p:
+            return None
+        ltp, ltq, ltt, atp, vol, tsell, tbuy, oi, d_open, d_high, d_low, depth = p
+        # Dhan sends LTT as IST wall-clock epoch (same convention as its candles; see INC-20261012-44): read it as UTC.
+        ltt_s = dt.datetime.fromtimestamp(ltt, dt.timezone.utc).strftime("%H:%M:%S") if ltt > 0 else ""
+        row = [now().strftime("%H:%M:%S.%f")[:-3], seg, sid, info["symbol"], round(ltp, 2), ltq, ltt_s, round(atp, 2),
+               vol, tsell, tbuy, oi, round(d_open, 2), round(d_high, 2), round(d_low, 2)]
+        for bp, bq, bo, ap, aq, ao in depth:
+            row += [round(bp, 2), bq, bo, round(ap, 2), aq, ao]
+        self.writer.writerow(row)
+        self.rows.append((row[0], info["symbol"], row[4], vol, row[15], row[18]))
+        self.counts[info["symbol"]] += 1
+        self.n += 1
+        self.last_data = time.monotonic()
+        return None
+
+    def run(self):
+        backoff = 2
+        while now() < self.end_at:
+            self.maybe_handoff()
+            try:
+                tok, cid = dhan_token()
+                ws = websocket.create_connection(FEED_URL.format(tok=tok, cid=cid), timeout=30)
+                lst = [{"ExchangeSegment": i["segment"], "SecurityId": str(i["security_id"])} for i in self.ins.values()]
+                ws.send(json.dumps({"RequestCode": 21, "InstrumentCount": len(lst), "InstrumentList": lst}))
+                self.events.append([now().isoformat(timespec="seconds"), "connected + subscribed full packets"])
+                if self.down_since:
+                    self.gaps.append([self.down_since, now().isoformat(timespec="seconds"), "disconnected"])
+                    self.down_since = None
+                log(f"connected; {len(lst)} instruments")
+                backoff = 2
+                ws.settimeout(5)
+                self.last_data = time.monotonic()
+                while now() < self.end_at:
+                    self.maybe_handoff()
+                    if time.monotonic() - self.last_data > STALL_SECONDS:
+                        raise ConnectionError(f"no data for {STALL_SECONDS}s")
+                    try:
+                        msg = ws.recv()
+                    except websocket.WebSocketTimeoutException:
+                        continue
+                    if isinstance(msg, (bytes, bytearray)):
+                        # a frame may carry several packets back to back; size from the response code
+                        # (header bytes 1-2 as fallback for an unknown code)
+                        off = 0
+                        while off + 8 <= len(msg):
+                            ln = PACKET_SIZE.get(msg[off]) or struct.unpack_from("<h", msg, off + 1)[0]
+                            ln = ln if ln >= 8 else len(msg) - off
+                            reason = self.on_packet(msg[off:off + ln])
+                            if reason in (807, 808, 809):
+                                refetch_token_file()
+                                raise ConnectionError(f"token rejected ({reason})")
+                            off += ln
+                ws.send(json.dumps({"RequestCode": 12}))
+                ws.close()
+            except Exception as e:  # noqa: BLE001 - every failure is logged as a gap, then retried
+                if not self.down_since:
+                    self.down_since = now().isoformat(timespec="seconds")
+                self.events.append([now().isoformat(timespec="seconds"), f"error {type(e).__name__}: {str(e)[:120]}"])
+                log(f"feed error {type(e).__name__}; retry in {backoff}s")
+                if backoff >= 30:
+                    refetch_token_file()
+                time.sleep(backoff)
+                backoff = min(backoff * 2, 60)
+        if self.down_since:
+            self.gaps.append([self.down_since, now().isoformat(timespec="seconds"), "disconnected until end of window"])
+        self.raw.close()
+
+    def maybe_handoff(self):
+        if self.part != "1" or self.handed_off or os.environ.get("HANDOFF_DISPATCH") != "1":
+            return
+        if (now().hour, now().minute) >= HANDOFF_AT:
+            self.handed_off = True
+            r = subprocess.run(["gh", "workflow", "run", "orderflow-recorder.yml", "-f", "part=2"],
+                               capture_output=True, text=True, env={**os.environ, "GH_TOKEN": os.environ.get("REPO_TOKEN", "")})
+            self.events.append([now().isoformat(timespec="seconds"), f"part 2 dispatch rc={r.returncode}"])
+            log(f"part 2 dispatched rc={r.returncode} {r.stderr.strip()[:200]}")
+            if r.returncode != 0:
+                alert(f"Order-flow recorder: could not start the afternoon part ({r.stderr.strip()[:150]}). "
+                      "Afternoon data will be missing unless it is started by hand.")
+
+
+def build_orderflow(rows):
+    """1-minute buy/sell traded volume, delta and point of control per symbol (approximation, see module doc)."""
+    state, bars = {}, {}
+    for recv, sym, ltp, vol, bid1, ask1 in rows:
+        ltp, vol, bid1, ask1 = float(ltp), int(vol), float(bid1), float(ask1)
+        minute = recv[:5]  # receive time (IST); LTT interpretation is checked on the first live run before relying on it
+        st = state.get(sym)
+        if st is None:
+            state[sym] = {"vol": vol, "ltp": ltp, "bid": bid1, "ask": ask1, "side": 0}
+            continue
+        traded = vol - st["vol"]
+        if traded > 0:
+            if st["ask"] > 0 and ltp >= st["ask"]:
+                side = 1
+            elif st["bid"] > 0 and ltp <= st["bid"]:
+                side = -1
+            elif ltp > st["ltp"]:
+                side = 1
+            elif ltp < st["ltp"]:
+                side = -1
+            else:
+                side = st["side"]
+            b = bars.setdefault((sym, minute), {"buy": 0, "sell": 0, "unk": 0, "px": {}, "o": ltp, "h": ltp, "l": ltp, "c": ltp})
+            b["buy" if side > 0 else "sell" if side < 0 else "unk"] += traded
+            b["px"][ltp] = b["px"].get(ltp, 0) + traded
+            b["h"], b["l"], b["c"] = max(b["h"], ltp), min(b["l"], ltp), ltp
+            st["side"] = side
+        if vol >= st["vol"]:
+            st["vol"] = vol
+        st["ltp"], st["bid"], st["ask"] = ltp, bid1, ask1
+    out = [["symbol", "minute_ist", "open", "high", "low", "close", "buy_vol", "sell_vol", "unclassified_vol", "delta",
+            "total_vol", "poc_price", "method"]]
+    for (sym, minute), b in sorted(bars.items()):
+        poc = max(b["px"].items(), key=lambda kv: kv[1])[0] if b["px"] else ""
+        out.append([sym, minute, b["o"], b["h"], b["l"], b["c"], b["buy"], b["sell"], b["unk"], b["buy"] - b["sell"],
+                    b["buy"] + b["sell"] + b["unk"], poc, "quote+tick rule on feed snapshots (approx.)"])
+    return out
+
+
+def write_enc(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(fernet().encrypt(data))
+
+
+def csv_gz(rows):
+    buf = io.StringIO()
+    csv.writer(buf).writerows(rows)
+    return gzip.compress(buf.getvalue().encode())
+
+
+def alert(text):
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("SCALPING_CHAT_ID", "").strip()
+    if not bot or not chat or os.environ.get("DRY_RUN") == "1":
+        log("ALERT (not sent): " + text)
+        return
+    try:
+        requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=20, data={"chat_id": chat, "text": text})
+    except Exception:  # noqa: BLE001
+        log("telegram alert failed")
+
+
+def main():
+    part = os.environ.get("PART", "1").strip()
+    force = os.environ.get("FORCE") == "1"
+    today = now().strftime("%Y-%m-%d")
+    if not force:
+        if now().weekday() >= 5 or today in HOLIDAYS:
+            log("weekend/holiday - nothing to record")
+            return
+    (sh, sm), (eh, em) = WINDOWS[part]
+    start_at = now().replace(hour=sh, minute=sm, second=0, microsecond=0)
+    end_at = now().replace(hour=eh, minute=em, second=0, microsecond=0)
+    if force:
+        start_at, end_at = now(), now() + dt.timedelta(minutes=int(os.environ.get("MINUTES", "3")))
+    if now() > end_at:
+        log("window already over - nothing to record")
+        return
+    instruments = resolve_futures(today)
+    log("instruments: " + ", ".join(f"{i['symbol']}({i['security_id']})" for i in instruments))
+    while now() < start_at:
+        time.sleep(min(30, (start_at - now()).total_seconds()))
+    stamp = f"part{part}" + ("_test" if force else "")
+    os.makedirs("work", exist_ok=True)
+    raw_path = os.path.join("work", f"{today}_{stamp}_ticks.csv.gz")
+    rec = Recorder(instruments, part, end_at, raw_path)
+    rec.run()
+
+    folder = os.path.join(OUT_ROOT, today)
+    of = build_orderflow(rec.rows)
+    write_enc(os.path.join(folder, f"{stamp}_ticks.csv.gz.enc"), open(raw_path, "rb").read())
+    os.remove(raw_path)
+    write_enc(os.path.join(folder, f"{stamp}_orderflow_1min.csv.gz.enc"), csv_gz(of))
+    summary = {"date": today, "part": part, "window_ist": [start_at.isoformat(), end_at.isoformat()],
+               "instruments": instruments, "packets_per_symbol": rec.counts, "orderflow_minutes": len(of) - 1,
+               "connection_log": rec.events, "gaps": rec.gaps,
+               "note": "packets are feed snapshots; buy/sell split is an approximation (quote + tick rule)"}
+    write_enc(os.path.join(folder, f"{stamp}_gaps.json.enc"), json.dumps(summary, indent=1).encode())
+    log(f"saved {rec.n} packets, {len(of) - 1} order-flow minutes, gaps={len(rec.gaps)}; counts={rec.counts}")
+
+    near = [i["symbol"] for i in instruments[::2]]
+    empty = [s for s in near if rec.counts.get(s, 0) == 0]
+    if empty and not force:
+        alert(f"Order-flow recorder part {part} {today}: NO data for {', '.join(empty)}. Check the run log.")
+    if rec.gaps and not force:
+        alert(f"Order-flow recorder part {part} {today}: {len(rec.gaps)} feed gap(s) recorded: "
+              + "; ".join(f"{g[0][11:16]}-{g[1][11:16]}" for g in rec.gaps[:5]))
+    if empty and not force:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
