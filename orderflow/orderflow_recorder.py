@@ -141,7 +141,8 @@ def parse_full(b):
 
 
 PACKET_SIZE = {1: 16, 2: 16, 4: 50, 5: 12, 6: 16, 7: 8, 8: 162, 50: 10}  # by feed response code (docs annexure)
-STALL_SECONDS = 120  # connected but silent this long during the window = treat as dead and reconnect
+STABLE_SECONDS = 30  # a connection counts as healthy (backoff resets) only after this long with data flowing
+STALL_SECONDS = 120 # connected but silent this long during the window = treat as dead and reconnect
 
 
 class Recorder:
@@ -207,17 +208,31 @@ class Recorder:
                     self.gaps.append([self.down_since, now().isoformat(timespec="seconds"), "disconnected"])
                     self.down_since = None
                 log(f"connected; {len(lst)} instruments")
-                backoff = 2
+                # 2026-12-02 (INC-20261202-69): the wait is NOT reset on connect any more; a server that closes right after
+                # subscribe made 77 reconnects in 10 min and Dhan answered HTTP 429 per IP (09:15-09:16 lost). It resets only
+                # after STABLE_SECONDS of real data on this connection.
                 ws.settimeout(5)
                 self.last_data = time.monotonic()
+                connected_at, stable = time.monotonic(), False
                 while now() < self.end_at:
                     self.maybe_handoff()
                     if time.monotonic() - self.last_data > STALL_SECONDS:
                         raise ConnectionError(f"no data for {STALL_SECONDS}s")
+                    if not stable and self.n > 0 and time.monotonic() - connected_at >= STABLE_SECONDS \
+                            and self.last_data >= connected_at:
+                        stable, backoff = True, 2
                     try:
                         msg = ws.recv()
                     except websocket.WebSocketTimeoutException:
                         continue
+                    except websocket.WebSocketConnectionClosedException:
+                        # keep what is known about the close: how long the connection lived and the last server status
+                        self.events.append([now().isoformat(timespec="seconds"),
+                                            f"server closed after {time.monotonic() - connected_at:.1f}s, status="
+                                            f"{getattr(ws, 'status', None)}"])
+                        raise
+                    if isinstance(msg, str):  # a text frame from the server (error text) is evidence, keep it
+                        self.events.append([now().isoformat(timespec="seconds"), f"server text: {msg[:150]}"])
                     if isinstance(msg, (bytes, bytearray)):
                         # a frame may carry several packets back to back; size from the response code
                         # (header bytes 1-2 as fallback for an unknown code)
@@ -240,11 +255,13 @@ class Recorder:
                     body = (getattr(e, "resp_body", b"") or b"")[:200]
                     detail = f" HTTP {getattr(e, 'status_code', '?')} {body.decode('utf-8', 'replace') if isinstance(body, bytes) else body}"
                 self.events.append([now().isoformat(timespec="seconds"), f"error {type(e).__name__}{detail}"])
+                if "429" in detail:  # IP rate limit: hammering makes it last longer
+                    backoff = max(backoff, 60)
                 log(f"feed error {type(e).__name__}{detail}; retry in {backoff}s")
                 if backoff >= 30:
                     refetch_token_file()
                 time.sleep(backoff)
-                backoff = min(backoff * 2, 60)
+                backoff = min(backoff * 2, 120)
         if self.down_since:
             self.gaps.append([self.down_since, now().isoformat(timespec="seconds"), "disconnected until end of window"])
         self.raw.close()
