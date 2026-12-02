@@ -93,8 +93,17 @@ def minutes(tok, cid, sec_id, day):
 def send(text):
     if DRY:
         print("[dry-run] would send:\n" + text + "\n"); return True
-    j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
-                      json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+    j = {}
+    for attempt in range(1, 6):   # retry: a one-off connection reset lost the 1 Dec 11:00 message
+        try:
+            j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
+                              json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+            if j.get("ok"):
+                break
+        except Exception as e:
+            j = {"description": type(e).__name__}
+        log("telegram attempt %d failed: %s" % (attempt, str(j.get("description"))[:80]))
+        time.sleep(5 * attempt)
     if not j.get("ok"):
         log("telegram failed: %s" % str(j.get("description"))[:120])
     return bool(j.get("ok"))
