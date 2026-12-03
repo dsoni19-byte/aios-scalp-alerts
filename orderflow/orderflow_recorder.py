@@ -390,7 +390,7 @@ def morning_summary(day):
 
 
 def main():
-    part =os.environ.get("PART", "1").strip()
+    part = os.environ.get("PART", "1").strip()
     force = os.environ.get("FORCE") == "1"
     today = now().strftime("%Y-%m-%d")
     if not force:
