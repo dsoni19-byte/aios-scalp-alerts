@@ -2,13 +2,13 @@ name: orderflow-recorder
 
 # Records the Dhan live feed (index futures, Full packets) during market hours and commits it ENCRYPTED.
 # Public repository = free Actions minutes. Part 1 (09:08-12:20 IST) is started by an external cron dispatch at
-# about 09:00 IST; part 1 itself dispatches part 2 (12:10-15:32 IST) at 12:05, so the day is covered in two jobs
+# about 09:00 IST; part 1 itself dispatches part 2 (12:10-15:42 IST) at 12:05, so the day is covered in two jobs
 # (a single job is capped at 6 hours). Recording only, never orders.
 on:
   workflow_dispatch:
     inputs:
       part:
-        description: "1 = morning (09:08-12:20), 2 = afternoon (12:10-15:32)"
+        description: "1 = morning (09:08-12:20), 2 = afternoon (12:10-15:42)"
         default: "1"
       force:
         description: "1 = ignore the clock and record MINUTES minutes now (testing)"
@@ -28,7 +28,7 @@ concurrency:
 jobs:
   record:
     runs-on: ubuntu-latest
-    timeout-minutes: 230
+    timeout-minutes: 250
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
