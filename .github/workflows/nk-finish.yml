@@ -1,0 +1,52 @@
+name: nk-finish
+
+# Runs by itself when nk-fetch ends: top up, analyse, send the summary to Telegram. Nothing depends on the owner's PC.
+on:
+  workflow_run:
+    workflows: [nk-fetch]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "nk-fetch run id to read"
+        required: true
+      dry:
+        description: "1 = delivery check only"
+        default: "1"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nk-fetch        # same group: never calls Dhan while a fetch is running
+  cancel-in-progress: false
+
+jobs:
+  finish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: finish
+        env:
+          TZ: Asia/Kolkata
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          KEEPER_PAT: ${{ secrets.KEEPER_READ_PAT }}
+          GITHUB_TOKEN_RO: ${{ github.token }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          DRY: ${{ inputs.dry || '0' }}
+        run: python nk_finish.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nk-result
+          path: nk_result.enc
+          if-no-files-found: ignore
+          retention-days: 90
