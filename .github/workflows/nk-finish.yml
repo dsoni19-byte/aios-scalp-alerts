@@ -19,7 +19,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: nk-fetch        # same group: never calls Dhan while a fetch is running
+  group: ${{ inputs.dry == '1' && 'nk-finish-dry' || 'nk-fetch' }}   # a real finish never calls Dhan while a fetch is running
   cancel-in-progress: false
 
 jobs:
