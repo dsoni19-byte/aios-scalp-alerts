@@ -48,8 +48,9 @@ SEG_NAME = {"NSE": "NSE_FNO", "BSE": "BSE_FNO"}
 SEG_CODE = {2: "NSE_FNO", 8: "BSE_FNO"}  # Dhan annexure exchange-segment codes
 UNDERLYINGS = (("BANKNIFTY", "NSE"), ("NIFTY", "NSE"), ("SENSEX", "BSE"))
 HOLIDAYS = {"2026-12-25"}  # NSE 2026 list remainder; add the 2027 list in December (same as the other cloud alerts)
-# part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:32 (10-minute overlap so the hand-over leaves no hole)
-WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 32))}
+# part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:42 (10-minute overlap so the hand-over leaves no hole)
+# end moved 15:32 -> 15:42 on 2026-12-03 (owner yes): Dhan futures candles that day show volume 15:30-15:39
+WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 42))}
 HANDOFF_AT = (12, 5)
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
