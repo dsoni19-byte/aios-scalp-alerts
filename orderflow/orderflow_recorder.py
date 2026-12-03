@@ -342,8 +342,55 @@ def alert(text):
         log("telegram alert failed")
 
 
+SESSION = ((9, 15), (15, 39))  # futures minutes every day should have (last trade seen 15:39:59 IST)
+
+
+def minutes_seen(rows):
+    seen = {}
+    for r in rows:
+        seen.setdefault(r[1], set()).add(r[0][:5])
+    return {s: sorted(m) for s, m in seen.items()}
+
+
+def day_check_text(day, instruments, morning, afternoon):
+    """Whole-day self-check message from the two part summaries.  Packet presence only; the buy/sell split is not checked."""
+    (sh, sm), (eh, em) = SESSION
+    expected = [f"{m // 60:02d}:{m % 60:02d}" for m in range(sh * 60 + sm, eh * 60 + em + 1)]
+    judged = [i["symbol"] for n, i in enumerate(instruments) if n % 2 == 0 or not i["symbol"].startswith("SENSEX")]
+    parts = [p for p in (morning, afternoon) if p and "minutes_seen" in p]
+    lines, holes = [], len(parts) < 2
+    for sym in judged:
+        got = set()
+        for p in parts:
+            got.update(p["minutes_seen"].get(sym, []))
+        miss = [m for m in expected if m not in got]
+        holes = holes or bool(miss)
+        lines.append(f"{sym}: {len(miss)} missing" + (f" ({', '.join(miss[:3])}{'...' if len(miss) > 3 else ''})" if miss else "")
+                     + f", last {max(got) if got else 'none'}")
+    for name, p in (("Morning", morning), ("Afternoon", afternoon)):
+        if not p or "minutes_seen" not in p:
+            lines.append(f"{name} part: summary NOT FOUND")
+            continue
+        events = [e[1] for e in p.get("connection_log", [])]
+        lines.append(f"{name}: {len(p.get('gaps', []))} disconnect(s), {sum('server closed' in e for e in events)} server close(s), "
+                     f"{sum('429' in e for e in events)} rate-limit reply(ies)")
+    head = f"Order-flow day check {day}: " + ("HOLES FOUND" if holes else "all minutes present") + f" ({expected[0]}-{expected[-1]})"
+    return "\n".join([head] + lines + ["Packets only; buy/sell split not verified."])
+
+
+def morning_summary(day):
+    """Part 1 commits after this job checked out the repository, so its summary is read back through the API."""
+    out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                          f"repos/{os.environ.get('GITHUB_REPOSITORY', 'dsoni19-byte/aios-scalp-alerts')}"
+                          f"/contents/data/orderflow/{day}/part1_gaps.json.enc"],
+                         capture_output=True, timeout=60, env={**os.environ, "GH_TOKEN": os.environ.get("REPO_TOKEN", "")})
+    if out.returncode != 0:
+        return None
+    return json.loads(fernet().decrypt(out.stdout.strip()))
+
+
 def main():
-    part = os.environ.get("PART", "1").strip()
+    part =os.environ.get("PART", "1").strip()
     force = os.environ.get("FORCE") == "1"
     today = now().strftime("%Y-%m-%d")
     if not force:
@@ -376,6 +423,7 @@ def main():
     summary = {"date": today, "part": part, "window_ist": [start_at.isoformat(), end_at.isoformat()],
                "instruments": instruments, "packets_per_symbol": rec.counts, "orderflow_minutes": len(of) - 1,
                "connection_log": rec.events, "gaps": rec.gaps,
+               "minutes_seen": minutes_seen(rec.rows),
                "note": "packets are feed snapshots; buy/sell split is an approximation (quote + tick rule)"}
     write_enc(os.path.join(folder, f"{stamp}_gaps.json.enc"), json.dumps(summary, indent=1).encode())
     log(f"saved {rec.n} packets, {len(of) - 1} order-flow minutes, gaps={len(rec.gaps)}; counts={rec.counts}")
@@ -387,6 +435,11 @@ def main():
     if rec.gaps and not force:
         alert(f"Order-flow recorder part {part} {today}: {len(rec.gaps)} feed gap(s) recorded: "
               + "; ".join(f"{g[0][11:16]}-{g[1][11:16]}" for g in rec.gaps[:5]))
+    if part == "2" and not force:  # daily self-check, sent every trading day; no message by 16:00 = something is wrong
+        try:
+            alert(day_check_text(today, instruments, morning_summary(today), summary))
+        except Exception as e:  # noqa: BLE001 - the check must never lose the recording; its failure is itself reported
+            alert(f"Order-flow day check {today} could not run ({type(e).__name__}). Recording files are unaffected.")
     if empty:  # also in a test run: zero packets is never a success
         sys.exit(1)
 
