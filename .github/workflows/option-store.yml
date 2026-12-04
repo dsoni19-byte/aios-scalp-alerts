@@ -1,0 +1,39 @@
+name: option-store
+
+# Option 1-minute price store (D43): past fill and top-up in one job. Stored files are encrypted release assets.
+# Hourly trigger; the concurrency group keeps one run at a time, and the script itself does nothing during market hours.
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      max_chunks:
+        description: "stop after this many chunks (0 = no limit)"
+        default: "0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: option-store
+  cancel-in-progress: false
+
+jobs:
+  fill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: fill the store
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          KEEPER_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          MAX_CHUNKS: ${{ inputs.max_chunks || '0' }}
+        run: python option_store/option_store.py

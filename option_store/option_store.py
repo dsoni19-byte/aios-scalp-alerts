@@ -1,0 +1,210 @@
+"""Option 1-minute price store, built in the cloud (decision D43).
+
+Source: Dhan POST /v2/charts/rollingoption -- NIFTY / SENSEX nearest weekly, BANKNIFTY nearest monthly, CE and PE, strikes ATM-10..ATM+10 as they were
+at each minute.  One request covers at most 2 calendar days (a 3-day request was refused with DH-905 on 2026-12-04), so the unit of work is a "chunk":
+Mon-Tue, Wed-Thu or Fri.  History: Dhan answered for Dec 2021 on 2026-12-04.
+
+Output: one file per underlying and chunk, <UL>_<from>_<to>.json.gz.enc (Fernet, TOKEN_ENC_KEY), stored as an asset of release option-store-<year>.
+The reply arrays are kept exactly as returned.  The list of existing assets IS the progress record, so a re-run never repeats a stored chunk.
+A chunk is stored only when all 42 requests got a success reply and at least one holds rows; otherwise it is left for a later run.
+A stored chunk is NOT a completeness-verified record: check it with option_store_fetch.py.
+
+New days are picked up once they are at least 2 days old (early captures are provisional, INC-34).  No requests start on weekdays 08:55-16:45 IST so the
+live collectors keep the Dhan capacity.  Env: TOKEN_ENC_KEY, GH_TOKEN (this repo, releases), KEEPER_TOKEN (read token.enc), optional TELEGRAM_BOT_TOKEN +
+SCALPING_CHAT_ID, MAX_CHUNKS (supervised run), MAX_MINUTES.
+"""
+import base64
+import datetime as dt
+import gzip
+import json
+import os
+import subprocess
+import sys
+import time
+
+import requests
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+URL = "https://api.dhan.co/v2/charts/rollingoption"
+UNDERLYINGS = {"BANKNIFTY": (25, "NSE_FNO", "MONTH"), "NIFTY": (13, "NSE_FNO", "WEEK"), "SENSEX": (51, "BSE_FNO", "WEEK")}
+OFFSETS = ["ATM"] + [f"ATM{s}{i}" for i in range(1, 11) for s in "+-"]
+FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
+YEARS_BACK, SETTLE_DAYS, PAUSE = 5, 2, 3.0
+KEEPER_PATH = "repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc"
+
+
+def now():
+    return dt.datetime.now(IST)
+
+
+def log(msg):
+    print(f"{now():%H:%M:%S} {msg}", flush=True)
+
+
+def fernet():
+    from cryptography.fernet import Fernet
+    return Fernet(os.environ["TOKEN_ENC_KEY"].strip().encode())
+
+
+def market_pause(t=None):
+    t = t or now()
+    return t.weekday() < 5 and dt.time(8, 55) <= t.time() <= dt.time(16, 45)
+
+
+def chunks(today):
+    """Newest first: (from, to) for Mon-Tue, Wed-Thu, Fri whose last day is settled and inside the history window."""
+    last, first = today - dt.timedelta(days=SETTLE_DAYS), today - dt.timedelta(days=365 * YEARS_BACK - 7)
+    monday = last - dt.timedelta(days=last.weekday())
+    while monday >= first:
+        for a, b in ((4, 4), (2, 3), (0, 1)):
+            lo, hi = monday + dt.timedelta(days=a), monday + dt.timedelta(days=b)
+            if first <= lo and hi <= last:
+                yield lo, hi
+        monday -= dt.timedelta(days=7)
+
+
+def gh(*args, token="GH_TOKEN"):
+    env = {**os.environ, "GH_TOKEN": os.environ.get(token, "")}
+    return subprocess.run(["gh", *args], capture_output=True, timeout=300, env=env)
+
+
+def stored_assets():
+    """Names of every stored chunk.  A failed listing raises: it must never read as 'nothing stored'."""
+    r = gh("api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", ".[] | select(.tag_name|startswith(\"option-store-\")) | .tag_name")
+    if r.returncode:
+        raise RuntimeError("cannot list releases")
+    names, tags = set(), r.stdout.decode().split()
+    for tag in tags:
+        a = gh("release", "view", tag, "--json", "assets", "--jq", ".assets[].name")
+        if a.returncode:
+            raise RuntimeError(f"cannot list assets of {tag}")
+        names.update(a.stdout.decode().split())
+    return names, set(tags)
+
+
+def store(name, blob, tag, tags):
+    if tag not in tags:
+        r = gh("release", "create", tag, "--title", tag, "--notes", "Encrypted option 1-minute store (D43). Not for redistribution.", "--latest=false")
+        if r.returncode:
+            raise RuntimeError(f"cannot create release {tag}")
+        tags.add(tag)
+    os.makedirs("work", exist_ok=True)
+    path = os.path.join("work", name)
+    with open(path, "wb") as f:
+        f.write(blob)
+    r = gh("release", "upload", tag, path)
+    os.remove(path)
+    if r.returncode:
+        raise RuntimeError(f"upload failed for {name}")
+
+
+class Dhan:
+    def __init__(self):
+        self.last = 0.0
+        self.load_token()
+
+    def load_token(self):
+        r = gh("api", "-H", "Accept: application/vnd.github.raw", KEEPER_PATH, token="KEEPER_TOKEN")
+        if r.returncode or not r.stdout:
+            raise RuntimeError("cannot read the encrypted Dhan token")
+        self.token = fernet().decrypt(r.stdout.strip()).decode().strip()
+        p = self.token.split(".")[1]
+        self.cid = str(json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4))).get("dhanClientId") or "")
+
+    def call(self, body):
+        """-> (data dict, None) on success, (None, error code) after retries.  A failure is never turned into an empty result."""
+        code = "transport"
+        for attempt in range(1, 5):
+            time.sleep(max(0.0, self.last + PAUSE - time.monotonic()))
+            self.last = time.monotonic()
+            try:
+                r = requests.post(URL, json=body, headers={"access-token": self.token, "client-id": self.cid}, timeout=60)
+                j = r.json()
+            except Exception as e:  # noqa: BLE001 - only the type is logged
+                code = type(e).__name__
+                time.sleep(10 * attempt)
+                continue
+            data = j.get("data") if isinstance(j, dict) else None
+            if r.status_code == 200 and isinstance(data, dict) and not j.get("errorCode"):
+                return data, None
+            code = str(j.get("errorCode") or f"HTTP{r.status_code}") if isinstance(j, dict) else f"HTTP{r.status_code}"
+            if code == "DH-905":
+                return None, code
+            if code in ("DH-901", "DH-902", "DH-906", "HTTP401", "HTTP403"):
+                time.sleep(60 * attempt)
+                self.load_token()
+            else:
+                time.sleep(15 * attempt)
+        return None, code
+
+
+def fetch_chunk(dhan, ul, lo, hi):
+    """-> (document, None) or (None, reason)."""
+    sid, seg, flag = UNDERLYINGS[ul]
+    series, rows = {}, 0
+    for off in OFFSETS:
+        for side, kind in (("ce", "CALL"), ("pe", "PUT")):
+            data, err = dhan.call({"exchangeSegment": seg, "interval": "1", "securityId": sid, "instrument": "OPTIDX", "expiryFlag": flag, "expiryCode": 1,
+                                   "strike": off, "drvOptionType": kind, "requiredData": FIELDS, "fromDate": lo.isoformat(), "toDate": hi.isoformat()})
+            if err:
+                return None, err
+            d = data.get(side) or {}
+            n = len(d.get("timestamp") or [])
+            if n and any(len(d.get(f) or []) != n for f in FIELDS):
+                return None, "field_length_mismatch"
+            series[f"{side}|{off}"] = d if n else None
+            rows += n
+    if not rows:
+        return None, "no_rows"
+    return {"underlying": ul, "from": lo.isoformat(), "to": hi.isoformat(), "expiry_flag": flag, "expiry_code": 1, "interval": 1,
+            "fetched_at": now().isoformat(timespec="seconds"), "rows": rows, "series": series}, None
+
+
+def alert(text):
+    tok, chat = os.environ.get("TELEGRAM_BOT_TOKEN"), os.environ.get("SCALPING_CHAT_ID")
+    if tok and chat:
+        try:
+            requests.post(f"https://api.telegram.org/bot{tok}/sendMessage", data={"chat_id": chat, "text": text}, timeout=30)
+        except Exception as e:  # noqa: BLE001
+            log(f"alert failed: {type(e).__name__}")
+
+
+def main():
+    if market_pause():
+        log("market hours: nothing requested")
+        return 0
+    max_chunks, max_minutes = int(os.environ.get("MAX_CHUNKS") or 0), float(os.environ.get("MAX_MINUTES") or 320)
+    started = time.monotonic()
+    names, tags = stored_assets()
+    todo = [(ul, lo, hi) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
+    log(f"stored {len(names)}; not stored {len(todo)}")
+    dhan, done, skipped, bad = Dhan(), 0, {}, 0
+    for ul, lo, hi in todo:
+        if market_pause() or time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
+            break
+        doc, why = fetch_chunk(dhan, ul, lo, hi)
+        if doc is None:
+            skipped[why] = skipped.get(why, 0) + 1
+            log(f"{ul} {lo} {hi} not stored: {why}")
+            bad = 0 if why in ("no_rows", "DH-905") else bad + 1
+            if bad >= 3:
+                alert(f"Option store stopped: 3 chunks in a row failed ({why}).")
+                log("3 failures in a row: stopping")
+                return 1
+            continue
+        bad = 0
+        name = f"{ul}_{lo}_{hi}.json.gz.enc"
+        store(name, fernet().encrypt(gzip.compress(json.dumps(doc, separators=(",", ":")).encode())), f"option-store-{lo.year}", tags)
+        done += 1
+        log(f"{name} rows={doc['rows']}")
+    log(f"run finished: stored {done}, skipped {skipped}, not yet stored {len(todo) - done}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as e:  # noqa: BLE001 - message only, never a request or token
+        log(f"failed: {type(e).__name__}: {str(e)[:150]}")
+        alert(f"Option store run failed: {type(e).__name__}")
+        sys.exit(1)
