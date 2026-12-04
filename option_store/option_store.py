@@ -170,17 +170,18 @@ def alert(text):
 
 
 def main():
-    if market_pause():
+    max_chunks, max_minutes = int(os.environ.get("MAX_CHUNKS") or 0), float(os.environ.get("MAX_MINUTES") or 320)
+    supervised = 0 < max_chunks <= 2   # a hand-started trial of at most 2 chunks may run in market hours
+    if market_pause() and not supervised:
         log("market hours: nothing requested")
         return 0
-    max_chunks, max_minutes = int(os.environ.get("MAX_CHUNKS") or 0), float(os.environ.get("MAX_MINUTES") or 320)
     started = time.monotonic()
     names, tags = stored_assets()
     todo = [(ul, lo, hi) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
     log(f"stored {len(names)}; not stored {len(todo)}")
     dhan, done, skipped, bad = Dhan(), 0, {}, 0
     for ul, lo, hi in todo:
-        if market_pause() or time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
+        if (market_pause() and not supervised) or time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
             break
         doc, why = fetch_chunk(dhan, ul, lo, hi)
         if doc is None:
