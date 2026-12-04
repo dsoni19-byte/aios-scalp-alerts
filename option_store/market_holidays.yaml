@@ -1,0 +1,151 @@
+# Exchange session calendar for the market-data warehouse. Non-secret.
+#
+# TWO sections, ORDER MATTERS: `special_sessions` first, `holidays` LAST -- src/confirm_holiday.py appends new
+# holiday entries at the end of this file.
+#
+# WHAT THIS IS: the evidence-backed exclusions used to decide which dates are EXPECTED trading sessions. A weekday that is
+# in `holidays` is a confirmed non-trading date; a date in `special_sessions` (any weekday or weekend) is expected to have
+# data for exactly the stated window. EVERYTHING ELSE on a weekday is an expected regular session (09:16-15:29 candles), and
+# a missing record there is a defect -- never an exclusion. A ledger entry elsewhere ("accepted", "documented") is NOT
+# evidence and cannot excuse a missing record.
+#
+# EVIDENCE RULE: an entry is added only with independent evidence, never from memory: (1) the exchange's published
+# holiday/special-session calendar or circular, (2) the data providers' own calendars (OI Pulse's previous-session stamp
+# skips the date; Dhan returns no candles for any of the three indices, with a control date still returning data).
+# `confirm_holiday` applies the provider checks automatically; `exchange_source` records where the published calendar
+# was read. NOTE: the 2025/2026 lists below were read as RESTATED by broker publications (fyers.in, cleartax.in,
+# angelone.in); NSE's own circular PDF was not retrieved -- recorded here so the gap in provenance is explicit.
+
+special_sessions:
+  - date: "2025-10-21"
+    name: "Diwali Laxmi Pujan - Muhurat trading"
+    first: "13:45"
+    last: "14:44"
+    expected_candles: 60
+    oi_first: "13:46"     # OI Pulse stamps its rows one minute after the candle stamp in this session (provider-verified:
+    oi_last: "14:45"      # BANKNIFTY/SENSEX stored rows 13:46-14:45; a fresh NIFTY fetch also serves exactly 13:46-14:45)
+    evidence: "NSE circulars COM70362 / CD70321 / DS70436 / FAOP70320 (nsearchives.nseindia.com/content/circulars/): special live session 13:45-14:45 IST on Tuesday 2025-10-21 (pre-open 13:30-13:45); exchange closed the rest of the day; 2025-10-22 a full holiday. Warehouse: BANKNIFTY, NIFTY and SENSEX each hold exactly 60 candles stamped 13:45-14:44."
+    confirmed: "2026-10-10"
+  - date: "2026-02-01"
+    name: "Union Budget Sunday - special live trading session (regular hours)"
+    first: "09:15"     # candles are stamped at the START of their minute (INC-20261204-76 / D42, 2026-12-04; was 09:16 / 374)
+    last: "15:29"
+    expected_candles: 375
+    oi_first: "09:16"     # OI Pulse stamps a row at the END of its minute; all three stored OI files for this date hold 09:16..15:30
+    oi_last: "15:30"
+    evidence: "Provider calendars: Dhan holds 374 BANKNIFTY 1-minute candles for Sunday 2026-02-01 (a weekend probe of all 115 weekend dates in 2025-09-01..2026-10-10 found no other); OI Pulse's previous-session stamp on the next trading day 2026-02-02 is 2026-02-01 for BANKNIFTY, NIFTY and SENSEX, while across all 800 stored OI files that is the ONLY weekend previous-session stamp and the only one differing from the weekday calendar."
+    exchange_source: "NSE special live session for Union Budget, equity/F&O normal hours 09:15-15:30, as restated by zerodha.com (marketintel bulletin 439957), fyers.in, etvbharat.com, 5paisa (2026-10-10); NSE circular PDF not retrieved"
+    confirmed: "2026-10-10"
+
+
+# Dhan/OI Pulse reachability rules for weekend special sessions: see the weekend probe recorded in
+# research/oi_expiry_recovery_2026-10-10/ (any weekend date for which Dhan holds candles must appear above).
+  - date: "2026-11-08"
+    name: "Diwali Laxmi Pujan - Muhurat trading (Sunday)"
+    first: "14:20"
+    last: "15:29"
+    expected_candles: 70
+    oi_first: "14:21"     # OI Pulse stamps its rows one minute after the candle stamp (observed 2025-10-21 and 2026-11-08: rows 14:21-15:30 for all three indices)
+    oi_last: "15:30"
+    oi_until: "15:40"     # closing rows 15:31-15:40 (+ a 20:35 end-of-day row) are served after the session, as on regular days: allowed, not expected
+    evidence: "Dhan holds exactly 70 1-minute candles 14:20-15:29 for BANKNIFTY, NIFTY and SENSEX on 2026-11-08 (checked 2026-11-11); the window is the exchange-published one"
+    exchange_source: "Exchange-published special-session list (config/exchange_published_holidays.yaml, retrieved 2026-11-11): Dhan broker mail 2026-11-07: Muhurat Trading Sunday 8 November 2026 from 02:20 PM (owner inbox); SAHI broker mail 2026-11-08: Sunday 8 November 2026, 2:20 PM - 3:30 PM (owner inbox); https://upstox.com/stocks-market/nse-holidays/; https://www.angelone.in/nse-holidays; NSE circular PDF not retrieved"
+    confirmed: "2026-11-11"
+
+holidays:
+  - date: "2026-09-14"
+    name: "Ganesh Chaturthi"
+    confirmed: "2026-10-07"
+    evidence: "Dhan returned 0 candles for BANKNIFTY, NIFTY and SENSEX; control 2026-10-01 returned 374 each"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-10-02"
+    name: "Gandhi Jayanti"
+    confirmed: "2026-10-07"
+    evidence: "Dhan returned 0 candles for BANKNIFTY, NIFTY and SENSEX; control 2026-10-01 returned 374 each"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2025-10-02"
+    name: "Mahatma Gandhi Jayanti / Dussehra"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2025-10-03 is ['2025-10-01'], skipping 2025-10-02"
+    exchange_source: "NSE 2025 trading-holiday list as restated by fyers.in / sahi.com / bankbazaar.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2025-10-22"
+    name: "Diwali Balipratipada"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2025-10-23 is ['2025-10-21'], skipping 2025-10-22"
+    exchange_source: "NSE 2025 trading-holiday list as restated by fyers.in / sahi.com / bankbazaar.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2025-11-05"
+    name: "Prakash Gurpurb Sri Guru Nanak Dev"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2025-11-06 is ['2025-11-04'], skipping 2025-11-05"
+    exchange_source: "NSE 2025 trading-holiday list as restated by fyers.in / sahi.com / bankbazaar.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2025-12-25"
+    name: "Christmas"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2025-12-26 is ['2025-12-24'], skipping 2025-12-25"
+    exchange_source: "NSE 2025 trading-holiday list as restated by fyers.in / sahi.com / bankbazaar.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-01-15"
+    name: "Municipal Corporation Elections - Maharashtra"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-01-16 is ['2026-01-14'], skipping 2026-01-15"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved; the Maharashtra municipal-election closure appears in some lists only -- provider evidence below is what establishes it"
+  - date: "2026-01-26"
+    name: "Republic Day"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-01-27 is ['2026-01-23'], skipping 2026-01-26"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-03-03"
+    name: "Holi"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-03-04 is ['2026-03-02'], skipping 2026-03-03"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-03-26"
+    name: "Shri Ram Navami"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-03-27 is ['2026-03-25'], skipping 2026-03-26"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-03-31"
+    name: "Shri Mahavir Jayanti"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-04-01 is ['2026-03-30'], skipping 2026-03-31"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-04-03"
+    name: "Good Friday"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-04-06 is ['2026-04-02'], skipping 2026-04-03"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-04-14"
+    name: "Dr. Baba Saheb Ambedkar Jayanti"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-04-15 is ['2026-04-13'], skipping 2026-04-14"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-05-01"
+    name: "Maharashtra Day"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-05-04 is ['2026-04-30'], skipping 2026-05-01"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-05-28"
+    name: "Bakri Id"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-05-29 is ['2026-05-27'], skipping 2026-05-28"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-06-26"
+    name: "Muharram"
+    confirmed: "2026-10-10"
+    evidence: "No candles stored for any of BANKNIFTY/NIFTY/SENSEX (Dhan returned none when acquired); OI Pulse's previous-session stamp on the next trading day 2026-06-29 is ['2026-06-25'], skipping 2026-06-26"
+    exchange_source: "NSE 2026 trading-holiday list as restated by cleartax.in / angelone.in / outlookbusiness.com (2026-10-10); NSE circular PDF not retrieved"
+  - date: "2026-10-20"
+    name: "Market holiday (auto-confirmed)"
+    confirmed: "2026-10-24"
+    evidence: "Dhan returned 0 candles for BANKNIFTY, NIFTY and SENSEX; control 2026-08-04 returned 374; OI Pulse's previous-session stamp on 2026-10-21 is ['2026-10-19'], skipping 2026-10-20"
+  - date: "2026-11-10"
+    name: "Diwali Balipratipada"
+    confirmed: "2026-11-11"
+    evidence: "Dhan returned 0 candles for BANKNIFTY, NIFTY and SENSEX; control 2026-08-04 returned 374; OI Pulse next-session stamp not available yet (re-checked automatically)"
+    exchange_source: "Exchange-published holiday list (config/exchange_published_holidays.yaml, retrieved 2026-11-11): https://upstox.com/stocks-market/nse-holidays/; https://www.angelone.in/nse-holidays; https://www.indmoney.com/blogs/stocks/nse-holidays; NSE circular PDF not retrieved"
+    oi_pulse_check: "OI Pulse's previous-session stamp on 2026-11-11 is ['2026-11-09'], skipping 2026-11-10"
+  - date: "2026-11-24"
+    name: "Prakash Gurpurb Sri Guru Nanak Dev"
+    confirmed: "2026-11-26"
+    evidence: "Dhan returned 0 candles for BANKNIFTY, NIFTY and SENSEX; control 2026-08-04 returned 374; OI Pulse next-session stamp not available yet (re-checked automatically)"
+    exchange_source: "Exchange-published holiday list (config/exchange_published_holidays.yaml, retrieved 2026-11-11): https://upstox.com/stocks-market/nse-holidays/; https://www.angelone.in/nse-holidays; https://www.indmoney.com/blogs/stocks/nse-holidays; NSE circular PDF not retrieved"
+    oi_pulse_check: "OI Pulse's previous-session stamp on 2026-11-25 is ['2026-11-23'], skipping 2026-11-24"

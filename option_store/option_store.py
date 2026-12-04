@@ -33,6 +33,7 @@ OFFSETS = ["ATM"] + [f"ATM{s}{i}" for i in range(1, 11) for s in "+-"]
 FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
 YEARS_BACK, SETTLE_DAYS, WORKERS = 5, 2, 8
 GAP_OPEN, GAP_CLOSED = 1 / 1.5, 1 / 4.0
+WEEKEND_SESSIONS = ["2026-02-01"]   # full weekend sessions listed in market_holidays.yaml
 KEEPER_PATH = "repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc"
 
 
@@ -57,6 +58,9 @@ def market_open(t=None):
 def chunks(today):
     """Newest first: (from, to) for Mon-Tue, Wed-Thu, Fri whose last day is settled and inside the history window."""
     last, first = today - dt.timedelta(days=SETTLE_DAYS), today - dt.timedelta(days=365 * YEARS_BACK - 7)
+    for d in sorted((dt.date.fromisoformat(x) for x in WEEKEND_SESSIONS), reverse=True):
+        if first <= d <= last:
+            yield d, d
     monday = last - dt.timedelta(days=last.weekday())
     while monday >= first:
         for a, b in ((4, 4), (2, 3), (0, 1)):
@@ -204,8 +208,10 @@ def main():
     todo = [(ul, lo, hi) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
     log(f"stored {len(names)}; not stored {len(todo)}")
     dhan, done, skipped, bad = Dhan(), 0, {}, 0
+    through = True   # False when this run stopped before reaching the end of the list
     for ul, lo, hi in todo:
         if time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
+            through = False
             break
         doc, why = fetch_chunk(dhan, ul, lo, hi)
         if doc is None:
@@ -224,9 +230,12 @@ def main():
         log(f"{name} rows={doc['rows']}")
     left = len(todo) - done
     log(f"run finished: stored {done}, skipped {skipped}, not yet stored {left}")
-    if done and left and not max_chunks:   # carry straight on in a new run (a job is capped at 6 hours)
+    if done and not through and not max_chunks:   # carry straight on in a new run (a job is capped at 6 hours)
         r = gh("workflow", "run", "option-store.yml")
         log(f"next run requested rc={r.returncode}")
+    if done and through and not max_chunks:
+        r = gh("workflow", "run", "option-store-check.yml")
+        log(f"completeness check requested rc={r.returncode}")
     return 0
 
 
