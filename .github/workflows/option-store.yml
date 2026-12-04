@@ -1,7 +1,7 @@
 name: option-store
 
 # Option 1-minute price store (D43): past fill and top-up in one job. Stored files are encrypted release assets.
-# Hourly trigger; the concurrency group keeps one run at a time, and the script itself does nothing during market hours.
+# Hourly trigger; the concurrency group keeps one run at a time; a run with work left starts the next one itself.
 on:
   schedule:
     - cron: "23 * * * *"
@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: option-store

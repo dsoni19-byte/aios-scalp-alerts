@@ -9,8 +9,8 @@ The reply arrays are kept exactly as returned.  The list of existing assets IS t
 A chunk is stored only when all 42 requests got a success reply and at least one holds rows; otherwise it is left for a later run.
 A stored chunk is NOT a completeness-verified record: check it with option_store_fetch.py.
 
-New days are picked up once they are at least 2 days old (early captures are provisional, INC-34).  No requests start on weekdays 08:55-16:45 IST so the
-live collectors keep the Dhan capacity.  Env: TOKEN_ENC_KEY, GH_TOKEN (this repo, releases), KEEPER_TOKEN (read token.enc), optional TELEGRAM_BOT_TOKEN +
+New days are picked up once they are at least 2 days old (early captures are provisional, INC-34).  Speed (owner, 2026-12-04: collect today): 4 requests
+a second, 1.5 on weekdays 08:55-15:45 IST so live jobs keep capacity; a DH-904 reply holds every worker back.  Dhan documents 5 a second, 100,000 a day.  Env: TOKEN_ENC_KEY, GH_TOKEN (this repo, releases), KEEPER_TOKEN (read token.enc), optional TELEGRAM_BOT_TOKEN +
 SCALPING_CHAT_ID, MAX_CHUNKS (supervised run), MAX_MINUTES.
 """
 import base64
@@ -20,7 +20,9 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -29,7 +31,8 @@ URL = "https://api.dhan.co/v2/charts/rollingoption"
 UNDERLYINGS = {"BANKNIFTY": (25, "NSE_FNO", "MONTH"), "NIFTY": (13, "NSE_FNO", "WEEK"), "SENSEX": (51, "BSE_FNO", "WEEK")}
 OFFSETS = ["ATM"] + [f"ATM{s}{i}" for i in range(1, 11) for s in "+-"]
 FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
-YEARS_BACK, SETTLE_DAYS, PAUSE = 5, 2, 3.0
+YEARS_BACK, SETTLE_DAYS, WORKERS = 5, 2, 8
+GAP_OPEN, GAP_CLOSED = 1 / 1.5, 1 / 4.0
 KEEPER_PATH = "repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc"
 
 
@@ -46,9 +49,9 @@ def fernet():
     return Fernet(os.environ["TOKEN_ENC_KEY"].strip().encode())
 
 
-def market_pause(t=None):
+def market_open(t=None):
     t = t or now()
-    return t.weekday() < 5 and dt.time(8, 55) <= t.time() <= dt.time(16, 45)
+    return t.weekday() < 5 and dt.time(8, 55) <= t.time() <= dt.time(15, 45)
 
 
 def chunks(today):
@@ -92,7 +95,11 @@ def store(name, blob, tag, tags):
     path = os.path.join("work", name)
     with open(path, "wb") as f:
         f.write(blob)
-    r = gh("release", "upload", tag, path)
+    for attempt in range(1, 5):   # GitHub limits how fast files can be added
+        r = gh("release", "upload", tag, path, "--clobber")
+        if not r.returncode:
+            break
+        time.sleep(120 * attempt)
     os.remove(path)
     if r.returncode:
         raise RuntimeError(f"upload failed for {name}")
@@ -100,8 +107,19 @@ def store(name, blob, tag, tags):
 
 class Dhan:
     def __init__(self):
-        self.last = 0.0
+        self.next_slot = 0.0
+        self.lock = threading.Lock()
         self.load_token()
+
+    def wait_slot(self):
+        with self.lock:
+            slot = max(time.monotonic(), self.next_slot)
+            self.next_slot = slot + (GAP_OPEN if market_open() else GAP_CLOSED)
+        time.sleep(max(0.0, slot - time.monotonic()))
+
+    def hold(self, seconds):
+        with self.lock:
+            self.next_slot = max(self.next_slot, time.monotonic() + seconds)
 
     def load_token(self):
         r = gh("api", "-H", "Accept: application/vnd.github.raw", KEEPER_PATH, token="KEEPER_TOKEN")
@@ -115,8 +133,7 @@ class Dhan:
         """-> (data dict, None) on success, (None, error code) after retries.  A failure is never turned into an empty result."""
         code = "transport"
         for attempt in range(1, 5):
-            time.sleep(max(0.0, self.last + PAUSE - time.monotonic()))
-            self.last = time.monotonic()
+            self.wait_slot()
             try:
                 r = requests.post(URL, json=body, headers={"access-token": self.token, "client-id": self.cid}, timeout=60)
                 j = r.json()
@@ -133,6 +150,8 @@ class Dhan:
             if code in ("DH-901", "DH-902", "DH-906", "HTTP401", "HTTP403"):
                 time.sleep(60 * attempt)
                 self.load_token()
+            elif code in ("DH-904", "HTTP429"):
+                self.hold(15 * attempt)
             else:
                 time.sleep(15 * attempt)
         return None, code
@@ -142,18 +161,27 @@ def fetch_chunk(dhan, ul, lo, hi):
     """-> (document, None) or (None, reason)."""
     sid, seg, flag = UNDERLYINGS[ul]
     series, rows = {}, 0
-    for off in OFFSETS:
-        for side, kind in (("ce", "CALL"), ("pe", "PUT")):
-            data, err = dhan.call({"exchangeSegment": seg, "interval": "1", "securityId": sid, "instrument": "OPTIDX", "expiryFlag": flag, "expiryCode": 1,
-                                   "strike": off, "drvOptionType": kind, "requiredData": FIELDS, "fromDate": lo.isoformat(), "toDate": hi.isoformat()})
-            if err:
-                return None, err
-            d = data.get(side) or {}
-            n = len(d.get("timestamp") or [])
-            if n and any(len(d.get(f) or []) != n for f in FIELDS):
-                return None, "field_length_mismatch"
-            series[f"{side}|{off}"] = d if n else None
-            rows += n
+    wanted = [(off, side, kind) for off in OFFSETS for side, kind in (("ce", "CALL"), ("pe", "PUT"))]
+
+    def one(w):
+        return dhan.call({"exchangeSegment": seg, "interval": "1", "securityId": sid, "instrument": "OPTIDX", "expiryFlag": flag, "expiryCode": 1,
+                          "strike": w[0], "drvOptionType": w[2], "requiredData": FIELDS, "fromDate": lo.isoformat(), "toDate": hi.isoformat()})
+
+    # the first request goes alone: a rejected or failing chunk then costs one request, not 42
+    first = one(wanted[0])
+    if first[1]:
+        return None, first[1]
+    with ThreadPoolExecutor(WORKERS) as pool:
+        replies = [first] + list(pool.map(one, wanted[1:]))
+    for (off, side, _), (data, err) in zip(wanted, replies):
+        if err:
+            return None, err
+        d = data.get(side) or {}
+        n = len(d.get("timestamp") or [])
+        if n and any(len(d.get(f) or []) != n for f in FIELDS):
+            return None, "field_length_mismatch"
+        series[f"{side}|{off}"] = d if n else None
+        rows += n
     if not rows:
         return None, "no_rows"
     return {"underlying": ul, "from": lo.isoformat(), "to": hi.isoformat(), "expiry_flag": flag, "expiry_code": 1, "interval": 1,
@@ -171,17 +199,13 @@ def alert(text):
 
 def main():
     max_chunks, max_minutes = int(os.environ.get("MAX_CHUNKS") or 0), float(os.environ.get("MAX_MINUTES") or 320)
-    supervised = 0 < max_chunks <= 2   # a hand-started trial of at most 2 chunks may run in market hours
-    if market_pause() and not supervised:
-        log("market hours: nothing requested")
-        return 0
     started = time.monotonic()
     names, tags = stored_assets()
     todo = [(ul, lo, hi) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
     log(f"stored {len(names)}; not stored {len(todo)}")
     dhan, done, skipped, bad = Dhan(), 0, {}, 0
     for ul, lo, hi in todo:
-        if (market_pause() and not supervised) or time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
+        if time.monotonic() - started > max_minutes * 60 or (max_chunks and done >= max_chunks):
             break
         doc, why = fetch_chunk(dhan, ul, lo, hi)
         if doc is None:
@@ -198,7 +222,11 @@ def main():
         store(name, fernet().encrypt(gzip.compress(json.dumps(doc, separators=(",", ":")).encode())), f"option-store-{lo.year}", tags)
         done += 1
         log(f"{name} rows={doc['rows']}")
-    log(f"run finished: stored {done}, skipped {skipped}, not yet stored {len(todo) - done}")
+    left = len(todo) - done
+    log(f"run finished: stored {done}, skipped {skipped}, not yet stored {left}")
+    if done and left and not max_chunks:   # carry straight on in a new run (a job is capped at 6 hours)
+        r = gh("workflow", "run", "option-store.yml")
+        log(f"next run requested rc={r.returncode}")
     return 0
 
 
