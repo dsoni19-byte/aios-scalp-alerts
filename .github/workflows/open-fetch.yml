@@ -1,0 +1,56 @@
+name: open-fetch
+
+# One-off research download of past opening option minutes up to 09:31 (owner request 2026-12-05). Manual start only, no schedule, no messages.
+# Public repository = free Actions minutes. Data is uploaded ENCRYPTED only; logs carry counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "trial: days per part (0 = all)"
+        default: "0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nk-fetch            # shared with nk-fetch: one historical Dhan caller at a time
+  cancel-in-progress: false
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: fetch
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          LIMIT: ${{ inputs.limit }}
+          PART: ${{ matrix.part }}
+          PARTS: "3"
+        run: python open_fetch.py
+      - name: encrypt
+        if: always()
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+        run: |
+          rm -f state/token.enc
+          test -f out/replies.jsonl || exit 0
+          python -c "import os,gzip;from cryptography.fernet import Fernet as F;open('open.enc','wb').write(F(os.environ['TOKEN_ENC_KEY'].strip().encode()).encrypt(gzip.compress(open('out/replies.jsonl','rb').read())))"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: open-part-${{ matrix.part }}
+          path: open.enc
+          if-no-files-found: ignore
+          retention-days: 30
