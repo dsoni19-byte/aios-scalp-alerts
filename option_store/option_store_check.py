@@ -29,7 +29,9 @@ def calendar():
         with open(os.path.join(HERE, name), encoding="utf-8") as f:
             c = yaml.safe_load(f) or {}
         holidays |= {str(h["date"]) for h in c.get("holidays") or []}
-        specials.update({str(s["date"]): (s["first"], s["last"], int(s["expected_candles"])) for s in c.get("special_sessions") or []})
+        for s in c.get("special_sessions") or []:   # "windows" lists the parts of a session that has a break
+            windows = s.get("windows") or [[s["first"], s["last"]]]
+            specials[str(s["date"])] = ([(a, b) for a, b in windows], int(s["expected_candles"]))
     return holidays, specials
 
 
@@ -39,8 +41,8 @@ def minutes_by_day(series, specials):
     for t in (series or {}).get("timestamp") or []:
         m = dt.datetime.fromtimestamp(t, IST)
         day, hm = m.date().isoformat(), m.strftime("%H:%M")
-        first, last, _ = specials.get(day, ("09:15", "15:29", 375))
-        if first <= hm <= last:
+        windows, _ = specials.get(day, ([("09:15", "15:29")], 375))
+        if any(first <= hm <= last for first, last in windows):
             got[day].add(hm)
     return {d: len(v) for d, v in got.items()}
 
@@ -68,7 +70,7 @@ def assess(docs, expected_chunks, holidays, specials):
             if day in holidays and not any(c):
                 r["holiday_days"] += 1
                 continue
-            want = specials.get(day, ("", "", 375))[2]
+            want = specials.get(day, ((), 375))[1]
             have = sum(min(n, want) for n in c)
             r["expected_days"] += 1
             r["expected_rows"] += want * len(c)
