@@ -2,7 +2,7 @@
 
 Expected: every chunk option_store.py can build, every weekday in it that market_holidays.yaml does not list as a holiday, and 375 one-minute rows
 09:15-15:29 (or the listed special-session count) for every one of the 42 series.  Zero tolerance: any shortfall without a listed holiday means INCOMPLETE.
-A weekday with no rows for ANY index and no listed holiday is reported separately as "probably a holiday, not confirmed" and still blocks "complete".
+A file whose dates are all listed holidays is not expected.  A weekday with no rows for ANY index and no listed holiday is reported separately as "probably a holiday, not confirmed" and still blocks "complete".
 Rows are counted, prices are not judged.  Only dates and counts leave this job.  Full report: asset option_check.json of release option-check.
 A message is sent only when the counts differ from the previous report.
 """
@@ -59,11 +59,21 @@ def assess(docs, expected_chunks, holidays, specials):
             per_day[(ul, d.isoformat())] = [c.get(d.isoformat(), 0) for c in counts.values()]
             d += dt.timedelta(days=1)
     any_rows = {day for (_, day), c in per_day.items() if any(c)}
+    no_file, holiday_only = collections.Counter(), set()
+    for ul, lo, hi in expected_chunks - seen:
+        d, end = dt.date.fromisoformat(lo), dt.date.fromisoformat(hi)
+        days = [(d + dt.timedelta(days=i)).isoformat() for i in range((end - d).days + 1)]
+        trading = [x for x in days if x not in holidays]
+        no_file[ul] += len(trading)
+        if not trading:   # a file for holidays only can never exist, so it is not "unsaved"
+            holiday_only.add((ul, lo, hi))
+            per_day.update({(ul, x): [] for x in days})
+    expected_chunks = expected_chunks - holiday_only
     out = {"expected_chunks": len(expected_chunks), "stored_chunks": len(seen & expected_chunks),
            "not_stored": sorted("_".join(x) for x in expected_chunks - seen), "indices": {}}
     for ul in UNDERLYINGS:
         r = {"expected_days": 0, "complete_days": 0, "holiday_days": 0, "no_data_any_index": [], "missing_days": [], "short_days": {},
-             "expected_rows": 0, "present_rows": 0}
+             "expected_rows": 0, "present_rows": 0, "no_file_days": no_file[ul]}
         for (u, day), c in sorted(per_day.items()):
             if u != ul:
                 continue
@@ -92,8 +102,16 @@ def message(rep):
     lines = [f"Option price store check: {'COMPLETE' if rep['complete'] else 'NOT COMPLETE'}",
              f"Files saved {rep['stored_chunks']} of {rep['expected_chunks']}"]
     for ul, r in rep["indices"].items():
-        lines.append(f"{ul}: days {r['complete_days']} full of {r['expected_days']}; {len(r['short_days'])} partly missing; {len(r['missing_days'])} missing; "
-                     f"{len(r['no_data_any_index'])} empty for all indices (holiday not confirmed); rows {r['present_rows']} of {r['expected_rows']}")
+        gone = r["expected_rows"] - r["present_rows"]
+        line = (f"{ul}: {r['holiday_days']} holidays left out. Saved trading days {r['expected_days']}: {r['complete_days']} full, "
+                f"{len(r['short_days'])} partly missing. Rows missing {gone} of {r['expected_rows']} ({100 * gone / max(r['expected_rows'], 1):.2f}%).")
+        if r["no_file_days"]:
+            line += f" Trading days with no file: {r['no_file_days']}."
+        if r["missing_days"]:
+            line += f" Days with no rows: {len(r['missing_days'])}."
+        if r["no_data_any_index"]:
+            line += f" Empty days, holiday not confirmed: {len(r['no_data_any_index'])}."
+        lines.append(line)
     return "\n".join(lines)
 
 
