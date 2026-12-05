@@ -24,10 +24,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def calendar():
-    with open(os.path.join(HERE, "market_holidays.yaml"), encoding="utf-8") as f:
-        c = yaml.safe_load(f) or {}
-    return ({str(h["date"]) for h in c.get("holidays") or []},
-            {str(s["date"]): (s["first"], s["last"], int(s["expected_candles"])) for s in c.get("special_sessions") or []})
+    holidays, specials = set(), {}
+    for name in ("market_holidays.yaml", "older_calendar.yaml"):   # a missing file must fail the run, never shrink the calendar
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            c = yaml.safe_load(f) or {}
+        holidays |= {str(h["date"]) for h in c.get("holidays") or []}
+        specials.update({str(s["date"]): (s["first"], s["last"], int(s["expected_candles"])) for s in c.get("special_sessions") or []})
+    return holidays, specials
 
 
 def minutes_by_day(series, specials):
