@@ -33,7 +33,8 @@ OFFSETS = ["ATM"] + [f"ATM{s}{i}" for i in range(1, 11) for s in "+-"]
 FIELDS = ["open", "high", "low", "close", "iv", "volume", "strike", "oi", "spot"]
 YEARS_BACK, SETTLE_DAYS, WORKERS = 5, 2, 8
 GAP_OPEN, GAP_CLOSED = 1 / 1.5, 1 / 4.0
-WEEKEND_SESSIONS = ["2026-02-01"]   # full weekend sessions listed in market_holidays.yaml
+# Saturday / Sunday sessions, each named on an NSE circular (evidence in older_calendar.yaml / market_holidays.yaml)
+WEEKEND_SESSIONS = ["2023-11-12", "2024-01-20", "2024-03-02", "2024-05-18", "2025-02-01", "2026-02-01", "2026-11-08"]
 KEEPER_PATH = "repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc"
 
 
