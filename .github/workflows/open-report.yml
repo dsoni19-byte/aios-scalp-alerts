@@ -1,0 +1,39 @@
+name: open-report
+
+# Runs by itself when open-fetch ends: compute the 9:30 results and send them to Telegram. Nothing depends on the owner's PC.
+on:
+  workflow_run:
+    workflows: [open-fetch]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "open-fetch run id to read"
+        required: true
+      dry:
+        description: "1 = build only, send nothing"
+        default: "1"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          DRY: ${{ inputs.dry || '0' }}
+        run: python open_report.py
