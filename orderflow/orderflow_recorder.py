@@ -335,11 +335,30 @@ def alert(text):
     bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("SCALPING_CHAT_ID", "").strip()
     if not bot or not chat or os.environ.get("DRY_RUN") == "1":
         log("ALERT (not sent): " + text)
-        return
+        return os.environ.get("DRY_RUN") == "1"  # a dry run is not a failed send; missing secrets are
     try:
-        requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=20, data={"chat_id": chat, "text": text})
-    except Exception:  # noqa: BLE001
-        log("telegram alert failed")
+        r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=20, data={"chat_id": chat, "text": text})
+        if r.ok and r.json().get("ok"):  # INC-20261205-79: a refused send used to pass silently
+            log("telegram alert accepted by the API")
+            return True
+        log(f"telegram alert FAILED: HTTP {r.status_code}")
+    except Exception as e:  # noqa: BLE001 - never print the URL, it carries the bot token
+        log(f"telegram alert FAILED: {type(e).__name__}")
+    return False
+
+
+# INC-20261205-78: the recorder stopped at 15:32 while futures traded to 15:40 and nothing noticed. Trading still seen at or
+# after LATE_FROM (just before the 15:42 end) means the window may be too short again.
+LATE_FROM = "15:41"
+
+
+def late_trading(rows):
+    """Symbols whose cumulative traded volume still rose at or after LATE_FROM."""
+    before, after = {}, {}
+    for r in rows:
+        d = after if r[0][:5] >= LATE_FROM else before
+        d[r[1]] = max(d.get(r[1], 0), int(r[3]))
+    return sorted(s for s, v in after.items() if s in before and v > before[s])
 
 
 SESSION = ((9, 15), (15, 39))  # futures minutes every day should have (last trade seen 15:39:59 IST)
@@ -437,9 +456,14 @@ def main():
               + "; ".join(f"{g[0][11:16]}-{g[1][11:16]}" for g in rec.gaps[:5]))
     if part == "2" and not force:  # daily self-check, sent every trading day; no message by 16:00 = something is wrong
         try:
-            alert(day_check_text(today, instruments, morning_summary(today), summary))
+            text = day_check_text(today, instruments, morning_summary(today), summary)
+            late = late_trading(rec.rows)
+            if late:
+                text += f"\nWARNING: trading still seen at {LATE_FROM} or later ({', '.join(late[:3])}); the recording window may be too short."
         except Exception as e:  # noqa: BLE001 - the check must never lose the recording; its failure is itself reported
-            alert(f"Order-flow day check {today} could not run ({type(e).__name__}). Recording files are unaffected.")
+            text = f"Order-flow day check {today} could not run ({type(e).__name__}). Recording files are unaffected."
+        if not alert(text):  # files are already written; a red run makes GitHub notify the owner by email
+            sys.exit(1)
     if empty:  # also in a test run: zero packets is never a success
         sys.exit(1)
 
