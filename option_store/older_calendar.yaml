@@ -46,6 +46,39 @@ special_sessions:
   evidence: NSE/FAOP/65730 (23 Dec 2024) - 09:15-15:30
   source: https://archives.nseindia.com/content/circulars/FAOP65730.pdf
 holidays:
+- date: '2022-03-18'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-04-15'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2023-04-07'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-04-14'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2024-01-26'
+  evidence: NSE/CMTR/59722 (capital market list 2024); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-03-08'
+  evidence: NSE/CMTR/59722 (capital market list 2024); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-03-29'
+  evidence: NSE/CMTR/59722 (capital market list 2024); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-11-15'
+  evidence: NSE/CMTR/59722 (capital market list 2024); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2025-03-14'
+  evidence: NSE/FAOP/65588 (F&O list 2025); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-04-18'
+  evidence: NSE/FAOP/65588 (F&O list 2025); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-08-15'
+  evidence: NSE/FAOP/65588 (F&O list 2025); Friday single-day chunk, Dhan returned no option rows and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
 - date: '2022-01-26'
   evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
   source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
