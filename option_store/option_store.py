@@ -219,7 +219,10 @@ def main():
             log(f"{ul} {lo} {hi} not stored: {why}")
             bad = 0 if why in ("no_rows", "DH-905") else bad + 1
             if bad >= 3:
-                alert(f"Option store stopped: 3 chunks in a row failed ({why}).")
+                if why in ("DH-904", "HTTP429"):   # INC-20261205-81: a rate-limit pause read as a system failure
+                    alert("Option price store paused: Dhan said too many requests. Saved files are kept; the hourly run carries on by itself. Nothing for you to do.")
+                else:
+                    alert(f"Option store stopped: 3 chunks in a row failed ({why}).")
                 log("3 failures in a row: stopping")
                 return 1
             continue
