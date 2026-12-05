@@ -1,0 +1,139 @@
+# Older holidays and evening sessions for the OPTION STORE CHECK ONLY (owner yes 2026-12-05).  The warehouse calendar is config/market_holidays.yaml and is not changed.
+# Every entry was read on the exchange circular named (PDF text, retrieved 2026-12-05).  Add nothing here without such a record.
+special_sessions:
+- date: '2022-10-24'
+  first: '18:15'
+  last: '19:14'
+  expected_candles: 60
+  evidence: NSE/CMTR/50560 states Muhurat trading on this date (timings notified separately, that notice not retrieved); the window is the one observed in the stored rows
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2024-11-01'
+  first: '18:00'
+  last: '18:59'
+  expected_candles: 60
+  evidence: NSE/CMTR/59722 states Muhurat trading on this date (timings notified separately, that notice not retrieved); the window is the one observed in the stored rows
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+holidays:
+- date: '2022-01-26'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-03-01'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-04-14'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-05-03'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-08-09'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-08-15'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-08-31'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-10-05'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-10-26'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2022-11-08'
+  evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR50560.pdf
+- date: '2023-01-26'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-03-07'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-03-30'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-04-04'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-05-01'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-06-29'
+  evidence: 'NCL/CMPT/57298 (27 Jun 2023): holiday on account of Bakri Id moved to 29 June; no stored option rows for any index and no Dhan daily NIFTY candle'
+  source: https://archives.nseindia.com/content/circulars/CD57298.pdf
+- date: '2023-08-15'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-09-19'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-10-02'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-10-24'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-11-14'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-11-27'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2023-12-25'
+  evidence: NSE/CD/54832 (15 Dec 2022, currency derivatives; the capital market / F&O list was not retrieved); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2024-01-22'
+  evidence: 'NCL/CD/60348 (19 Jan 2024): trading holiday on 22 January 2024; no stored option rows for any index and no Dhan daily NIFTY candle'
+  source: https://archives.nseindia.com/content/circulars/CD60348.pdf
+- date: '2024-03-25'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-04-11'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-04-17'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-05-01'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-05-20'
+  evidence: 'NSE/CMTR/61518 (8 Apr 2024): parliamentary elections; no stored option rows for any index and no Dhan daily NIFTY candle'
+  source: https://archives.nseindia.com/content/circulars/CMTR61518.pdf
+- date: '2024-06-17'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-07-17'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-08-15'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-10-02'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2024-11-20'
+  evidence: 'NSE/CMTR/64960 (8 Nov 2024): Maharashtra assembly elections; no stored option rows for any index and no Dhan daily NIFTY candle'
+  source: https://archives.nseindia.com/content/circulars/CMTR64960.pdf
+- date: '2024-12-25'
+  evidence: NSE/CMTR/59722 (12 Dec 2023, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2025-02-26'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-03-31'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-04-10'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-04-14'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-05-01'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
+- date: '2025-08-27'
+  evidence: NSE/FAOP/65588 (13 Dec 2024, F&O); no stored option rows for any index and no Dhan daily NIFTY candle
+  source: https://archives.nseindia.com/content/circulars/FAOP65588.pdf
