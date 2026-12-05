@@ -24,7 +24,7 @@ jobs:
       max-parallel: 1
       fail-fast: false
       matrix:
-        part: [0, 1, 2]
+        part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -37,7 +37,7 @@ jobs:
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
           LIMIT: ${{ inputs.limit }}
           PART: ${{ matrix.part }}
-          PARTS: "3"
+          PARTS: "8"
         run: python open_fetch.py
       - name: encrypt
         if: always()

@@ -15,11 +15,14 @@ INDEX = {"NIFTY": ("13", "WEEK", 50, 100), "BANKNIFTY": ("25", "MONTH", 100, 200
 OUT = Path("out")
 STOP_AFTER_S = 335 * 60
 LAST = "09:31"
+GAP = [1.0]             # seconds between requests (account limit 5/s); falls back to 3 s after any rate-limit reply
 
 
 def main():
     part, parts = int(os.environ["PART"]), int(os.environ["PARTS"])
-    items = json.loads(Path("open_plan.json").read_text())["items"][part::parts]
+    items = json.loads(Path("open_plan.json").read_text())["items"]
+    size = -(-len(items) // parts)
+    items = items[part * size:(part + 1) * size]
     if os.environ.get("LIMIT", "0") not in ("", "0"):              # trial run
         items = items[:int(os.environ["LIMIT"])]
     OUT.mkdir(exist_ok=True)
@@ -34,7 +37,7 @@ def main():
                 "strike": "ATM" if off == 0 else f"ATM{off:+d}", "drvOptionType": side, "requiredData": FIELDS, "fromDate": day, "toDate": day, "interval": 1}
         why, rows = "", None
         for attempt in (1, 2, 3):
-            time.sleep(max(0.0, 3.0 - (time.time() - state["last"])))
+            time.sleep(max(0.0, GAP[0] - (time.time() - state["last"])))
             state["last"] = time.time()
             try:
                 r = requests.post(URL, json=body, timeout=60, headers={"access-token": auth[0], "client-id": auth[1], "Content-Type": "application/json", "Accept": "application/json"})
@@ -51,6 +54,9 @@ def main():
                 why = f"HTTP {r.status_code} {str((r.json() or {}).get('errorCode', ''))[:20]}"
             except Exception as e:
                 why = "EXC " + type(e).__name__
+            if "429" in why or "904" in why or "805" in why:
+                GAP[0] = 3.0
+                state["limited"] = state.get("limited", 0) + 1
             time.sleep(45)
             if "401" in why or "403" in why or "901" in why:
                 pull_token()
@@ -80,6 +86,7 @@ def main():
         done += 1
         if done % 25 == 0:
             print(f"{done}/{len(items)} days, replies {state['got']}, without data {state['bad']}", flush=True)
+    print(f"rate-limit replies {state.get('limited', 0)}", flush=True)
     print(f"DONE days {done}/{len(items)}, replies {state['got']}, without data {state['bad']}", flush=True)
 
 
