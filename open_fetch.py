@@ -57,10 +57,12 @@ def main():
             if "429" in why or "904" in why or "805" in why:
                 GAP[0] = 3.0
                 state["limited"] = state.get("limited", 0) + 1
-            time.sleep(45)
-            if "401" in why or "403" in why or "901" in why:
+            if "401" in why or "403" in why or "DH-901" in why or "DH-906" in why:   # the keeper renews the key; the old one then gets 400 DH-906
+                time.sleep(5)
                 pull_token()
                 auth[:] = token()
+            else:
+                time.sleep(45)
         with open(OUT / "replies.jsonl", "a") as h:
             h.write(json.dumps({"index": inst, "date": day, "type": side, "offset": off, "why": why if why else ("" if rows else "no opening rows"), "rows": rows}) + "\n")
         state["got" if rows else "bad"] += 1
