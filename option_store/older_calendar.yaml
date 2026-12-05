@@ -1,4 +1,4 @@
-# Older holidays and evening sessions for the OPTION STORE CHECK ONLY (owner yes 2026-12-05).  The warehouse calendar is config/market_holidays.yaml and is not changed.
+# Older holidays and evening / weekend sessions for the OPTION STORE CHECK ONLY (owner yes 2026-12-05).  The warehouse calendar is config/market_holidays.yaml and is not changed.
 # Every entry was read on the exchange circular named (PDF text, retrieved 2026-12-05).  Add nothing here without such a record.
 special_sessions:
 - date: '2022-10-24'
@@ -13,6 +13,38 @@ special_sessions:
   expected_candles: 60
   evidence: NSE/CMTR/59722 states Muhurat trading on this date (timings notified separately, that notice not retrieved); the window is the one observed in the stored rows
   source: https://archives.nseindia.com/content/circulars/CMTR59722.pdf
+- date: '2023-11-12'
+  first: '18:15'
+  last: '19:14'
+  expected_candles: 60
+  evidence: NSE/CD/54832 states Muhurat trading on this date (timings notified separately, that notice not retrieved); the window is the one observed in the index candles
+  source: https://archives.nseindia.com/content/circulars/CD54832.pdf
+- date: '2024-01-20'
+  first: '09:15'
+  last: '15:29'
+  expected_candles: 375
+  evidence: NSE/MSD/60340 (19 Jan 2024) - regular market timings; withdraws the split session of NSE/MSD/59999
+  source: https://archives.nseindia.com/content/circulars/MSD60340.pdf
+- date: '2024-03-02'
+  first: '09:15'
+  last: '12:29'
+  windows: [['09:15', '09:59'], ['11:30', '12:29']]
+  expected_candles: 105
+  evidence: NSE/MSD/60677 (14 Feb 2024) - F&O 09:15-10:00 (primary site) and 11:30-12:30 (DR site)
+  source: https://archives.nseindia.com/content/circulars/MSD60677.pdf
+- date: '2024-05-18'
+  first: '09:15'
+  last: '12:29'
+  windows: [['09:15', '09:59'], ['11:30', '12:29']]
+  expected_candles: 105
+  evidence: NSE/MSD/61893 (7 May 2024) - F&O 09:15-10:00 (primary site) and 11:30-12:30 (DR site)
+  source: https://archives.nseindia.com/content/circulars/MSD61893.pdf
+- date: '2025-02-01'
+  first: '09:15'
+  last: '15:29'
+  expected_candles: 375
+  evidence: NSE/FAOP/65730 (23 Dec 2024) - 09:15-15:30
+  source: https://archives.nseindia.com/content/circulars/FAOP65730.pdf
 holidays:
 - date: '2022-01-26'
   evidence: NSE/CMTR/50560 (10 Dec 2021, capital market); no stored option rows for any index and no Dhan daily NIFTY candle
