@@ -88,7 +88,9 @@ def short_series(doc, holidays, specials):
 def merge(series, reply, day, specials):
     """-> (series with only the new session minutes added, minutes added, stored minutes the reply now gives differently)."""
     old = {c: list((series or {}).get(c) or []) for c in COLUMNS}
-    have = {t: i for i, t in enumerate(old["timestamp"])}
+    have = collections.defaultdict(set)   # a stored minute can hold more than one row
+    for t, close in zip(old["timestamp"], old["close"]):
+        have[t].add(close)
     windows = specials.get(day, ([("09:15", "15:29")], 375))[0]
     added, differs = 0, 0
     for i, t in enumerate(reply.get("timestamp") or []):
@@ -96,11 +98,11 @@ def merge(series, reply, day, specials):
         if m.date().isoformat() != day or not any(a <= m.strftime("%H:%M") <= b for a, b in windows):
             continue
         if t in have:
-            differs += old["close"][have[t]] != reply["close"][i]
+            differs += reply["close"][i] not in have[t]
             continue
         for c in COLUMNS:
             old[c].append(reply[c][i])
-        have[t] = len(old["timestamp"]) - 1
+        have[t].add(reply["close"][i])
         added += 1
     if not added:
         return series, 0, differs

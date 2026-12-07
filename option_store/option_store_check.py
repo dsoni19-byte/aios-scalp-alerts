@@ -48,13 +48,26 @@ def minutes_by_day(series, specials):
     return {d: len(v) for d, v in got.items()}
 
 
+def conflicting_minutes(series):
+    """-> {date: minutes} where one series holds the same minute more than once with different values (Dhan sent such rows for SENSEX 23-25 Sep 2025)."""
+    first, bad = {}, collections.defaultdict(set)
+    s = series or {}
+    for t, row in zip(s.get("timestamp") or [], zip(s.get("close") or [], s.get("strike") or [], s.get("spot") or [])):
+        if first.setdefault(t, row) != row:
+            bad[dt.datetime.fromtimestamp(t, IST).date().isoformat()].add(t)
+    return {d: len(v) for d, v in bad.items()}
+
+
 def assess(docs, expected_chunks, holidays, specials):
     """docs: iterable of stored documents.  expected_chunks: set of (underlying, from, to)."""
-    seen, per_day = set(), {}
+    seen, per_day, twice = set(), {}, collections.Counter()
     for doc in docs:
         ul = doc["underlying"]
         seen.add((ul, doc["from"], doc["to"]))
         counts = {k: minutes_by_day(v, specials) for k, v in doc["series"].items()}
+        for v in doc["series"].values():
+            for day, n in conflicting_minutes(v).items():
+                twice[(ul, day)] += n
         d, end = dt.date.fromisoformat(doc["from"]), dt.date.fromisoformat(doc["to"])
         while d <= end:
             per_day[(ul, d.isoformat())] = [c.get(d.isoformat(), 0) for c in counts.values()]
@@ -94,8 +107,9 @@ def assess(docs, expected_chunks, holidays, specials):
                 r["short_days"][day] = want * len(c) - have
             else:
                 r["complete_days"] += 1
+        r["conflicting_days"] = {day: n for (u, day), n in sorted(twice.items()) if u == ul}
         out["indices"][ul] = r
-    out["complete"] = not out["not_stored"] and all(not (r["no_data_any_index"] or r["missing_days"] or r["short_days"]) for r in out["indices"].values())
+    out["complete"] = not out["not_stored"] and all(not (r["no_data_any_index"] or r["missing_days"] or r["short_days"] or r["conflicting_days"]) for r in out["indices"].values())
     return out
 
 
@@ -112,6 +126,8 @@ def message(rep):
             line += f" Days with no rows: {len(r['missing_days'])}."
         if r["no_data_any_index"]:
             line += f" Empty days, holiday not confirmed: {len(r['no_data_any_index'])}."
+        if r["conflicting_days"]:
+            line += f" Minutes with two different prices: {sum(r['conflicting_days'].values())} on {len(r['conflicting_days'])} days."
         lines.append(line)
     return "\n".join(lines)
 
