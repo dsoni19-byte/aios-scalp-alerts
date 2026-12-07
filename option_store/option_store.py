@@ -1,12 +1,12 @@
 """Option 1-minute price store, built in the cloud (decision D43).
 
 Source: Dhan POST /v2/charts/rollingoption -- NIFTY / SENSEX nearest weekly, BANKNIFTY nearest monthly, CE and PE, strikes ATM-10..ATM+10 as they were
-at each minute.  One request covers at most 2 calendar days (a 3-day request was refused with DH-905 on 2026-12-04), so the unit of work is a "chunk":
+at each minute.  One request covers ONE day (Dhan's documented limit, read 2026-12-07; the day is sent as fromDate and toDate).  The unit of work is a "chunk":
 Mon-Tue, Wed-Thu or Fri.  History: Dhan answered for Dec 2021 on 2026-12-04.
 
 Output: one file per underlying and chunk, <UL>_<from>_<to>.json.gz.enc (Fernet, TOKEN_ENC_KEY), stored as an asset of release option-store-<year>.
 The reply arrays are kept exactly as returned.  The list of existing assets IS the progress record, so a re-run never repeats a stored chunk.
-A chunk is stored only when all 42 requests got a success reply and at least one holds rows; otherwise it is left for a later run.
+A chunk is stored only when every request (42 per day) got a success reply and at least one holds rows; otherwise it is left for a later run.
 A stored chunk is NOT a completeness-verified record: check it with option_store_fetch.py.
 
 New days are picked up once they are at least 2 days old (early captures are provisional, INC-34).  Speed (owner, 2026-12-04: collect today): 4 requests
@@ -166,26 +166,32 @@ def fetch_chunk(dhan, ul, lo, hi):
     """-> (document, None) or (None, reason)."""
     sid, seg, flag = UNDERLYINGS[ul]
     series, rows = {}, 0
-    wanted = [(off, side, kind) for off in OFFSETS for side, kind in (("ce", "CALL"), ("pe", "PUT"))]
+    days = [(lo + dt.timedelta(days=i)).isoformat() for i in range((hi - lo).days + 1)]
+    wanted = [(off, side, kind, day) for off in OFFSETS for side, kind in (("ce", "CALL"), ("pe", "PUT")) for day in days]
 
     def one(w):
         return dhan.call({"exchangeSegment": seg, "interval": "1", "securityId": sid, "instrument": "OPTIDX", "expiryFlag": flag, "expiryCode": 1,
-                          "strike": w[0], "drvOptionType": w[2], "requiredData": FIELDS, "fromDate": lo.isoformat(), "toDate": hi.isoformat()})
+                          "strike": w[0], "drvOptionType": w[2], "requiredData": FIELDS, "fromDate": w[3], "toDate": w[3]})
 
-    # the first request goes alone: a rejected or failing chunk then costs one request, not 42
+    # the first request goes alone: a rejected or failing chunk then costs one request, not all of them
     first = one(wanted[0])
     if first[1]:
         return None, first[1]
     with ThreadPoolExecutor(WORKERS) as pool:
         replies = [first] + list(pool.map(one, wanted[1:]))
-    for (off, side, _), (data, err) in zip(wanted, replies):
+    for (off, side, _, _), (data, err) in zip(wanted, replies):
         if err:
             return None, err
         d = data.get(side) or {}
         n = len(d.get("timestamp") or [])
         if n and any(len(d.get(f) or []) != n for f in FIELDS):
             return None, "field_length_mismatch"
-        series[f"{side}|{off}"] = d if n else None
+        key = f"{side}|{off}"
+        series.setdefault(key, None)
+        if n:   # one reply per day, in day order: joined, values untouched
+            series[key] = series[key] or {}
+            for column, values in d.items():
+                series[key].setdefault(column, []).extend(values or [])
         rows += n
     if not rows:
         return None, "no_rows"
