@@ -48,9 +48,10 @@ SEG_NAME = {"NSE": "NSE_FNO", "BSE": "BSE_FNO"}
 SEG_CODE = {2: "NSE_FNO", 8: "BSE_FNO"}  # Dhan annexure exchange-segment codes
 UNDERLYINGS = (("BANKNIFTY", "NSE"), ("NIFTY", "NSE"), ("SENSEX", "BSE"))
 HOLIDAYS = {"2026-12-25"}  # NSE 2026 list remainder; add the 2027 list in December (same as the other cloud alerts)
-# part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:42 (10-minute overlap so the hand-over leaves no hole)
+# part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:47 (10-minute overlap so the hand-over leaves no hole)
 # end moved 15:32 -> 15:42 on 2026-12-03 (owner yes): Dhan futures candles that day show volume 15:30-15:39
-WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 42))}
+# end moved 15:42 -> 15:47 on 2026-12-07: index derivatives trade to 15:45 from that day (CAS change, broker notices)
+WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 47))}
 HANDOFF_AT = (12, 5)
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
@@ -197,6 +198,8 @@ class Recorder:
         while now() < self.end_at:
             self.maybe_handoff()
             try:
+                # 2 Dec: the keeper renewed the token 12 s after this job fetched it, so Dhan rejected the old one (INC-20261207-84)
+                refetch_token_file()
                 tok, cid = dhan_token()
                 log(f"credentials: client_id length {len(cid)} digits={cid.isdigit()}, token length {len(tok)}")
                 # 2026-11-30 test: query string alone was refused "HTTP 400 Client-id is missing"; send headers too
@@ -348,8 +351,8 @@ def alert(text):
 
 
 # INC-20261205-78: the recorder stopped at 15:32 while futures traded to 15:40 and nothing noticed. Trading still seen at or
-# after LATE_FROM (just before the 15:42 end) means the window may be too short again.
-LATE_FROM = "15:41"
+# after LATE_FROM (just before the 15:47 end) means the window may be too short again.
+LATE_FROM = "15:46"
 
 
 def late_trading(rows):
@@ -361,7 +364,7 @@ def late_trading(rows):
     return sorted(s for s, v in after.items() if s in before and v > before[s])
 
 
-SESSION = ((9, 15), (15, 39))  # futures minutes every day should have (last trade seen 15:39:59 IST)
+SESSION = ((9, 15), (15, 44))  # futures minutes every day should have (close 15:45 from 2026-12-07, not yet observed)
 
 
 def minutes_seen(rows):
