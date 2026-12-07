@@ -120,12 +120,24 @@ def documents(tags):
     key = fernet()
     for tag in sorted(t for t in tags if t.startswith("option-store-")):
         shutil.rmtree("work", ignore_errors=True)
+<<<<<<< Updated upstream
         for attempt in range(1, 5):   # a brief GitHub error, or a file being replaced, failed whole runs on 6 Dec
             if not gh("release", "download", tag, "-D", "work", "-p", "*.json.gz.enc", "--clobber").returncode:
                 break
             if attempt == 4:
                 raise RuntimeError(f"cannot download {tag}")
             time.sleep(60 * attempt)
+=======
+        for attempt in range(1, 5):   # a year holds hundreds of files; one dropped transfer must not fail the check
+            r = gh("release", "download", tag, "-D", "work", "-p", "*.json.gz.enc", "--skip-existing")
+            if not r.returncode:
+                break
+            log(f"download {tag} attempt {attempt} failed: {r.stderr.decode(errors='replace')[-120:]}")
+            if attempt < 4:
+                time.sleep(120 * attempt)
+        if r.returncode:   # a half-written file would fail decryption below, so it can never be counted
+            raise RuntimeError(f"cannot download {tag}")
+>>>>>>> Stashed changes
         for name in sorted(os.listdir("work")):
             with open(os.path.join("work", name), "rb") as f:
                 yield json.loads(gzip.decompress(key.decrypt(f.read())))

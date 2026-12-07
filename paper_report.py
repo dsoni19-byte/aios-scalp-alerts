@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import requests
 
@@ -88,8 +89,16 @@ def main():
     print(msg)
     if DRY:
         return
-    j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
-                      json={"chat_id": os.environ["PANKAJ_CHAT_ID"].strip(), "text": msg[:4000]}).json()
+    j = {}
+    for attempt in range(1, 6):   # retry a dropped connection
+        try:
+            j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
+                              json={"chat_id": os.environ["PANKAJ_CHAT_ID"].strip(), "text": msg[:4000]}).json()
+            if j.get("ok"):
+                break
+        except Exception as e:
+            j = {"description": type(e).__name__}
+        time.sleep(5 * attempt)
     if not j.get("ok"):
         sys.exit("telegram failed")
 

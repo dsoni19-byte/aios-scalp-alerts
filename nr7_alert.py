@@ -75,8 +75,17 @@ def daily_bars(tok, cid, d_from, d_to):
 def send(text):
     if DRY:
         print("[dry-run] would send:\n" + text + "\n"); return True
-    j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
-                      json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+    j = {}
+    for attempt in range(1, 6):   # retry: a dropped connection must never crash the job or lose the message
+        try:
+            j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
+                              json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+            if j.get("ok"):
+                break
+        except Exception as e:
+            j = {"description": type(e).__name__}   # type only: the error text holds the bot token
+        log("telegram attempt %d failed: %s" % (attempt, str(j.get("description"))[:80]))
+        time.sleep(5 * attempt)
     if not j.get("ok"):
         log("telegram failed: %s" % str(j.get("description"))[:120])
     return bool(j.get("ok"))

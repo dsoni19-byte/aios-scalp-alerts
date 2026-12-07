@@ -153,8 +153,17 @@ STAMP_SHIFT = int(os.environ.get("STAMP_SHIFT", "0"))   # VERIFIED 2026-11-10 on
 def send(text):
     if DRY:
         print("[dry-run] would send:\n" + text + "\n"); return True
-    j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
-                      json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+    j = {}
+    for attempt in range(1, 6):   # retry: a dropped connection must never crash the job or lose the message
+        try:
+            j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
+                              json={"chat_id": os.environ["SCALPING_CHAT_ID"].strip(), "text": text[:4000], "disable_web_page_preview": True}).json()
+            if j.get("ok"):
+                break
+        except Exception as e:
+            j = {"description": type(e).__name__}   # type only: the error text holds the bot token
+        log("telegram attempt %d failed: %s" % (attempt, str(j.get("description"))[:80]))
+        time.sleep(5 * attempt)
     if not j.get("ok"):
         log("telegram failed: %s" % str(j.get("description"))[:120])
     return bool(j.get("ok"))
@@ -205,7 +214,7 @@ def main():
     stop = STOP_X * noise
     send("Scalping - %s\nToday: OK to watch. The market has been moving fast lately (a normal day moves about %s).\nI will watch from 09:30 to 11:00 and message you if a trap shows up (the first one is possible only after about 09:50, because the idea needs half an hour of price history). At most 4 alerts.\nIf you trade, your safety exit today is %d Bank Nifty points against you (about %d points on the option price).\n%s"
          % (today, rng_txt, round(stop), round(0.55 * stop), NOTE))
-    sent, closed, results = set(), set(), []
+    sent, closed, results, sig = set(), set(), [], []
     while True:
         now = dt.datetime.now(IST); nm = now.hour * 60 + now.minute
         try:
@@ -220,25 +229,28 @@ def main():
             for n, (i, d, lvl) in enumerate(sig, 1):
                 if i in sent:
                     continue
-                sent.add(i); E = c["close"][i]; age = nm - c["mod"][i]; atm = int(round(E / 100.0) * 100)
+                E = c["close"][i]; age = nm - c["mod"][i]; atm = int(round(E / 100.0) * 100)
                 side = "Price jumped up and fell back, so it looks like a fake rise.\nIdea: BUY A PUT (bet on a fall)" if d == -1 else "Price dropped down and came back, so it looks like a fake fall.\nIdea: BUY A CALL (bet on a rise)"
                 late = "\nThis signal is already %d minutes old. Do not chase it." % age if age >= 2 else ""
-                send("Scalping alert %d (max 4 a day) - time %s\n%s\n(nearest strike %d %s)\nBank Nifty is now %.0f.\nSAFETY EXIT: get out if Bank Nifty goes %s %.0f (that is %d points against you).\nTIME EXIT: get out at %s even if nothing happened.%s\n%s"
+                if send("Scalping alert %d (max 4 a day) - time %s\n%s\n(nearest strike %d %s)\nBank Nifty is now %.0f.\nSAFETY EXIT: get out if Bank Nifty goes %s %.0f (that is %d points against you).\nTIME EXIT: get out at %s even if nothing happened.%s\n%s"
                      % (n, hhmm(c["mod"][i]), side, atm, "PE" if d == -1 else "CE", E, "above" if d == -1 else "below", E - d * stop, round(stop),
-                        hhmm(c["mod"][i] + HOLD), late, NOTE))
+                        hhmm(c["mod"][i] + HOLD), late, NOTE)):
+                    sent.add(i)
             for (i, d, lvl) in sig:
                 if i in sent and i not in closed:
                     o = outcome(c, i, d, noise)
                     if o:
-                        closed.add(i); results.append(o[1])
                         word = {"stop": "the safety exit was reached (a loss)", "target": "the big profit target was reached (a gain)", "time": "the 30 minutes ended"}[o[0]]
-                        send("Result of the %s alert: %s, after %d minutes.\nBank Nifty moved %+.0f points your way (about %+.0f on the option, before charges)." % (hhmm(c["mod"][i]), word, o[2], o[1], 0.55 * o[1]))
-            if nm >= W_END and len(closed) == len(sig):
+                        if send("Result of the %s alert: %s, after %d minutes.\nBank Nifty moved %+.0f points your way (about %+.0f on the option, before charges)." % (hhmm(c["mod"][i]), word, o[2], o[1], 0.55 * o[1])):
+                            closed.add(i); results.append(o[1])
+            if nm >= W_END and len(sent) == len(sig) and len(closed) == len(sig):
                 break
         if nm >= W_END + HOLD + 5 or FORCE and os.environ.get("ONE_PASS"):
             break
         time.sleep(max(2.0, 63 - dt.datetime.now(IST).second))     # wake about 3 s after each minute closes
-    send("Scalping - %s is over. Alerts sent: %d.\n%s\n%s" % (today, len(sent), ("Total: %+.0f Bank Nifty points (about %+.0f on the options, before charges)." % (sum(results), 0.55 * sum(results))) if results else "No trap appeared today, so no trade.", NOTE))
+    ok = send("Scalping - %s is over. Alerts sent: %d.\n%s\n%s" % (today, len(sent), ("Total: %+.0f Bank Nifty points (about %+.0f on the options, before charges)." % (sum(results), 0.55 * sum(results))) if results else "No trap appeared today, so no trade.", NOTE))
+    if not ok or len(sent) < len(sig):
+        sys.exit("a message was not delivered to Telegram")   # a lost message must show as a failed run
 
 
 if __name__ == "__main__":

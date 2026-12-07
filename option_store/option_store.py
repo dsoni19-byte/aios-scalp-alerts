@@ -238,7 +238,7 @@ def main():
                 else:
                     alert(f"Option store stopped: 3 chunks in a row failed ({why}).")
                 log("3 failures in a row: stopping")
-                return 1
+                return 0 if why in ("DH-904", "HTTP429") else 1   # a rate-limit pause is not a failed run (no failure e-mail)
             continue
         bad = 0
         name = f"{ul}_{lo}_{hi}.json.gz.enc"
