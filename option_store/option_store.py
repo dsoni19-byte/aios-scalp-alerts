@@ -206,8 +206,19 @@ def main():
     max_chunks, max_minutes = int(os.environ.get("MAX_CHUNKS") or 0), float(os.environ.get("MAX_MINUTES") or 320)
     started = time.monotonic()
     names, tags = stored_assets()
-    todo = [(ul, lo, hi) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
+    import option_store_refill as refill
+    state, today = refill.load_state(), now().date()
+    deadline, refill_files = started + max_minutes * 60, int(os.environ.get("REFILL_FILES") or 0)
+    if refill_files:   # supervised run of the second ask only
+        refill.run(Dhan(), state, deadline, refill_files)
+        return 0
+    todo = [(ul, lo, hi) for lo, hi in chunks(today) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
     log(f"stored {len(names)}; not stored {len(todo)}")
+    # a chunk older than 30 days that Dhan answered with no rows is asked again weekly, not hourly
+    resting = {c for c in todo if (today - c[2]).days > 30
+               and (today - dt.date.fromisoformat(state["asked_empty"].get(f"{c[0]}_{c[1]}_{c[2]}") or "2000-01-01")).days < 7}
+    log(f"{len(resting)} empty chunks asked within the last 7 days: not asked now")
+    todo = [c for c in todo if c not in resting]
     dhan, done, skipped, bad = Dhan(), 0, {}, 0
     through = True   # False when this run stopped before reaching the end of the list
     for ul, lo, hi in todo:
@@ -218,6 +229,8 @@ def main():
         if doc is None:
             skipped[why] = skipped.get(why, 0) + 1
             log(f"{ul} {lo} {hi} not stored: {why}")
+            if why == "no_rows":
+                state["asked_empty"][f"{ul}_{lo}_{hi}"] = today.isoformat()
             bad = 0 if why in ("no_rows", "DH-905") else bad + 1
             if bad >= 3:
                 if why in ("DH-904", "HTTP429"):   # INC-20261205-81: a rate-limit pause read as a system failure
@@ -237,6 +250,15 @@ def main():
     if done and not through and not max_chunks:   # carry straight on in a new run (a job is capped at 6 hours)
         r = gh("workflow", "run", "option-store.yml")
         log(f"next run requested rc={r.returncode}")
+    refill.save_state(state)
+    if through and not max_chunks:   # time left in this job goes to the second ask for missing minutes
+        before = len(state["files"])
+        complete = refill.run(dhan, state, deadline)
+        if len(state["files"]) > before:
+            done += 1
+            if not complete:
+                r = gh("workflow", "run", "option-store.yml")
+                log(f"next run requested rc={r.returncode}")
     if done and through and not max_chunks:
         r = gh("workflow", "run", "option-store-check.yml")
         log(f"completeness check requested rc={r.returncode}")
