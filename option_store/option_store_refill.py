@@ -15,32 +15,59 @@ from concurrent.futures import ThreadPoolExecutor
 
 from option_store import FIELDS, IST, UNDERLYINGS, WORKERS, alert, fernet, gh, log, now, store, stored_assets
 
-STATE_TAG, STATE_NAME = "option-refill", "refill_state.json"
+STATE_TAG = "option-refill"
 COLUMNS = ["timestamp"] + FIELDS
 
 
-def load_state():
-    """A missing release means a first run.  A release that cannot be read raises."""
-    empty = {"files": {}, "asked_empty": {}, "finished": None}
-    if gh("release", "view", STATE_TAG).returncode:
-        return empty
-    r = gh("release", "download", STATE_TAG, "-p", STATE_NAME, "-O", "-")
+def gh_retry(*args):
+    """gh() with waits, for brief GitHub refusals (2026-12-07: one refused save ended a 47 minute run).  A real "not there" answer is returned at once."""
+    for attempt, wait in enumerate((30, 120, 300, 0), 1):
+        r = gh(*args)
+        err = r.stderr.decode(errors="replace").strip()
+        if not r.returncode or any(s in err for s in ("release not found", "no assets", "already exists")):
+            return r
+        log(f"GitHub {args[0]} {args[1]} attempt {attempt} failed: {err[-160:]}")
+        time.sleep(wait)
+    return r
+
+
+def state_assets():
+    """Saved state files, oldest first; None when the release does not exist.  A listing that fails raises."""
+    r = gh_retry("release", "view", STATE_TAG, "--json", "assets", "--jq", ".assets[].name")
     if r.returncode:
-        if b"no assets" in r.stderr:
-            return empty
+        if b"release not found" in r.stderr:
+            return None
+        raise RuntimeError("cannot read the refill state")
+    return sorted(n for n in r.stdout.decode().split() if n.startswith("refill_state"))
+
+
+def load_state():
+    """A missing release or no saved file means a first run.  Anything unreadable raises."""
+    empty = {"files": {}, "asked_empty": {}, "finished": None}
+    names = state_assets()
+    if not names:
+        return empty
+    r = gh_retry("release", "download", STATE_TAG, "-p", names[-1], "-O", "-")
+    if r.returncode:
         raise RuntimeError("cannot read the refill state")
     return {**empty, **json.loads(r.stdout)}
 
 
 def save_state(state):
-    if gh("release", "view", STATE_TAG).returncode:
-        gh("release", "create", STATE_TAG, "--title", STATE_TAG, "--notes", "Counts only (D43).", "--latest=false")
+    """Each save is a NEW file and old ones are removed only after it is up, so a failed save can never erase progress."""
+    names = state_assets()
+    if names is None:
+        gh_retry("release", "create", STATE_TAG, "--title", STATE_TAG, "--notes", "Counts only (D43).", "--latest=false")
+        names = []
     os.makedirs("state", exist_ok=True)
-    path = os.path.join("state", STATE_NAME)
+    path = os.path.join("state", f"refill_state_{int(time.time() * 1000)}.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(state, f)
-    if gh("release", "upload", STATE_TAG, path, "--clobber").returncode:
+    if gh_retry("release", "upload", STATE_TAG, path).returncode:
         raise RuntimeError("cannot save the refill state")
+    os.remove(path)
+    for old in names[:-1]:   # the previous file stays as a spare
+        gh("release", "delete-asset", STATE_TAG, old, "-y")
 
 
 def short_series(doc, holidays, specials):
@@ -135,7 +162,7 @@ def run(dhan, state, deadline, max_files=0):
     _, tags = stored_assets()
     originals, done, bad = {}, 0, 0
     for tag in sorted((t for t in tags if t.startswith("option-store-")), reverse=True):
-        listing = gh("release", "view", tag, "--json", "assets", "--jq", ".assets[].name")
+        listing = gh_retry("release", "view", tag, "--json", "assets", "--jq", ".assets[].name")
         if listing.returncode:
             raise RuntimeError(f"cannot list assets of {tag}")
         todo = sorted((n for n in listing.stdout.decode().split() if n not in state["files"]), reverse=True)
@@ -144,7 +171,7 @@ def run(dhan, state, deadline, max_files=0):
                 save_state(state)
                 return False
             shutil.rmtree("refill", ignore_errors=True)
-            if gh("release", "download", tag, "-D", "refill", "-p", name).returncode:
+            if gh_retry("release", "download", tag, "-D", "refill", "-p", name, "--clobber").returncode:
                 raise RuntimeError(f"cannot download {name}")
             path = os.path.join("refill", name)
             with open(path, "rb") as f:
@@ -168,7 +195,10 @@ def run(dhan, state, deadline, max_files=0):
             if wanted:
                 log(f"{name} asked={got['asked']} added={got['added']} differs={got['differs']}")
             if done % 25 == 0:
-                save_state(state)
+                try:
+                    save_state(state)
+                except RuntimeError as e:   # the next save carries the same progress; the final save still fails loudly
+                    log(str(e))
     complete = not any(n not in state["files"] for n in stored_assets()[0])
     if complete and not state["finished"]:
         state["finished"] = now().isoformat(timespec="seconds")
