@@ -10,6 +10,9 @@ on:
       max_chunks:
         description: "stop after this many chunks (0 = no limit)"
         default: "0"
+      refill_files:
+        description: "only ask again for missing minutes, in this many stored files (0 = normal run)"
+        default: "0"
 
 permissions:
   contents: write
@@ -28,7 +31,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests cryptography
+      - run: pip install requests cryptography pyyaml
       - name: fill the store
         env:
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
@@ -37,4 +40,5 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
           MAX_CHUNKS: ${{ inputs.max_chunks || '0' }}
+          REFILL_FILES: ${{ inputs.refill_files || '0' }}
         run: python option_store/option_store.py
