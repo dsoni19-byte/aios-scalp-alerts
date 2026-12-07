@@ -1,5 +1,5 @@
 """One-off cloud check for 7 Dec 2026 (first day of the 15:45 derivatives close). Read-only. Sends plain results to Telegram.
-Waits in the cloud until 15:52 (Dhan minutes) and 16:20 (what the cloud collector saved). The repository is public: print counts only,
+Waits in the cloud until 15:52 (Dhan minutes) and from 16:45 until 17:15 at the latest (the after-close copy is started at 16:35). The repository is public: print counts only,
 never tokens, replies or price data.  Env: TOKEN_ENC_KEY, GH_TOKEN (reads the private keeper repo), TELEGRAM_BOT_TOKEN, SCALPING_CHAT_ID; DRY_RUN=1."""
 import base64
 import datetime as dt
@@ -94,6 +94,14 @@ def cloud_check():
     return out
 
 
+def saved_check():
+    while True:
+        result = cloud_check()
+        if DRY or all(len(r.get("have", [])) == 5 for r in result.values()) or dt.datetime.now(IST) >= dt.datetime(2026, 12, 7, 17, 15, tzinfo=IST):
+            return result
+        time.sleep(180)
+
+
 def step(label, check, head_ok, head_bad):
     try:
         result = check()
@@ -107,12 +115,12 @@ def step(label, check, head_ok, head_bad):
 
 
 if not DRY:
-    tell("7 Dec closing check is running in the cloud (your PC is not needed). Results come at about 3:55 pm and 4:25 pm.")
+    tell("7 Dec closing check is running in the cloud (your PC is not needed). First result about 3:55 pm; second between 4:45 and 5:15 pm (this replaces the 4:25 time said earlier).")
 wait_until(15, 52)
 step("closing check", dhan_check,
      "7 Dec closing check: YES, trading data runs to 3:45 pm (one option checked per index).",
      "7 Dec closing check: NOT all the minutes up to 3:45 pm are there.")
-wait_until(16, 20)
-step("cloud copy", cloud_check,
+wait_until(16, 45)
+step("cloud copy", saved_check,
      "7 Dec cloud copy: the minutes up to 3:45 pm are saved for all three indexes.",
-     "7 Dec cloud copy: not all the minutes up to 3:45 pm are saved yet.")
+     "7 Dec cloud copy: by 5:15 pm not all the minutes up to 3:45 pm were saved.")
