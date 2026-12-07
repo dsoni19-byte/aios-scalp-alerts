@@ -1,0 +1,32 @@
+name: close-check
+
+# One-off (owner request 2026-12-07): did today's derivative minutes run to 15:45, and did the cloud save them?  Dispatch only; safe to delete after 7 Dec.
+# No secret and no price data is stored or printed here: the log shows minute counts only.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "1 = check now, print, send nothing"
+        default: "0"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: closing check
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: python -u close_check.py
