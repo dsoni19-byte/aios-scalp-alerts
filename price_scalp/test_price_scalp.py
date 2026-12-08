@@ -26,6 +26,15 @@ def test_exits():
     assert a.check_exit({556: (100, 110, 90, 100), 870: (120, 300, 1, 120)}, 100, 870) == ("time", 120, 870)
 
 
+def test_asks_from_before_the_open():
+    seen = []
+    old = a.pm.post
+    a.pm.post = lambda path, body, *x: seen.append(body) or {}
+    a.minute_bars("t", "c", "25", False, "2026-12-08")
+    a.pm.post = old
+    assert seen[0]["fromDate"] == "2026-12-08 09:00:00"
+
+
 def test_replay_messages():
     sent = []
     a.send = lambda t: sent.append(t) or True

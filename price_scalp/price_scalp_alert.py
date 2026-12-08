@@ -61,7 +61,7 @@ def minute_bars(tok, cid, sec_id, option, day):
     """{minute of day: (open, high, low, close)} for one day; START-minute stamps."""
     j = pm.post("/charts/intraday", {"securityId": str(sec_id), "exchangeSegment": "NSE_FNO" if option else "IDX_I",
                                      "instrument": "OPTIDX" if option else "INDEX", "interval": "1",
-                                     "fromDate": day + " 09:15:00", "toDate": day + " 15:30:00"}, tok, cid)
+                                     "fromDate": day + " 09:00:00", "toDate": day + " 15:30:00"}, tok, cid)      # from 09:00: "from 09:15" drops the 09:15 candle
     if isinstance(j, dict) and j.get("errorCode"):
         raise RuntimeError("Dhan error %s %s" % (j.get("errorCode"), str(j.get("errorMessage"))[:60]))
     out = {}
