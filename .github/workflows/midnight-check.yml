@@ -1,0 +1,91 @@
+# ONE-OFF, night of 8-9 December 2026: are the 1,128 early records of 7 December checked now? Result goes to the Telegram channel.
+# PUBLIC repository: the program prints counts only. The data copy stays in the private repository and is only read.
+# Several start times because GitHub timers can be hours late; a later one speaks only if more got checked.
+# Delete this file and midnight_check/ once the result has been read.
+name: midnight-check
+
+on:
+  schedule:
+    - cron: "45 18 8 12 *"     # 00:15 IST, 9 Dec
+    - cron: "15 20 8 12 *"     # 01:45 IST
+    - cron: "0 22 8 12 *"      # 03:30 IST
+    - cron: "30 0 9 12 *"      # 06:00 IST
+  workflow_dispatch:
+    inputs:
+      rehearse:
+        description: "clock moved forward, nothing sent"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write              # only to note in this repository that the message went
+
+concurrency:
+  group: midnight-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: windows-latest    # the data copy holds Windows paths
+    timeout-minutes: 50
+    steps:
+      - name: still wanted?
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          already=$(gh release view midnight-sent -R "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || echo -1)
+          [[ "$already" =~ ^[0-9]+$ ]] || already=-1
+          go=yes
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            today=$(TZ=UTC-5:30 date +%F)
+            [[ "$today" < "2026-12-09" || "$today" > "2026-12-11" ]] && go=no
+            [ "$already" = "1128" ] && go=no
+          fi
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+          echo "already=$already" >> "$GITHUB_OUTPUT"
+          echo "go=$go already=$already"
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.go == 'yes'
+      - uses: actions/setup-python@v7
+        if: steps.gate.outputs.go == 'yes'
+        with:
+          python-version: "3.12"
+      - run: pip install -q pyyaml requests "cryptography>=42" dhanhq
+        if: steps.gate.outputs.go == 'yes'
+      - name: read the private data copy
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+        shell: bash
+        run: |
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          mkdir -p work/proj
+          gh repo clone dsoni19-byte/dhan-token-keeper keeper -- --depth 1 --quiet
+          gh release download warehouse-snapshot -R dsoni19-byte/dhan-token-keeper --pattern snapshot.tar.gz --dir work
+          cd work && tar -xzf snapshot.tar.gz -C proj
+      - name: check and report
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          OIPULSE_TOKEN: ${{ secrets.OIPULSE_TOKEN }}   # not set here unless the owner adds it
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          PYTHONIOENCODING: utf-8
+        shell: bash
+        run: |
+          if [ -n "$OIPULSE_TOKEN" ]; then echo "::add-mask::${OIPULSE_TOKEN}"; fi
+          python midnight_check/midnight_check.py --work "$RUNNER_TEMP/work" --keeper "$RUNNER_TEMP/keeper" --already ${{ steps.gate.outputs.already }} ${{ inputs.rehearse && '--rehearse' || '' }}
+      - name: note that the message went
+        if: steps.gate.outputs.go == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          f="$(cygpath -u "$RUNNER_TEMP")/work/midnight-sent.txt"
+          if [ -f "$f" ]; then
+            gh release view midnight-sent -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+              && gh release edit midnight-sent -R "$GITHUB_REPOSITORY" --notes "$(cat "$f")" \
+              || gh release create midnight-sent -R "$GITHUB_REPOSITORY" --title midnight-sent --notes "$(cat "$f")" --latest=false
+          fi
