@@ -22,6 +22,7 @@ from option_store import UNDERLYINGS, alert, chunks, fernet, gh, log, now, store
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HERE = os.path.dirname(os.path.abspath(__file__))
+DHAN_BSE_FROM = "2023-05-15"   # first date of BSE option data in Dhan's expired option APIs
 
 
 def calendar():
@@ -129,6 +130,11 @@ def message(rep):
         if r["conflicting_days"]:
             line += f" Minutes with two different prices: {sum(r['conflicting_days'].values())} on {len(r['conflicting_days'])} days."
         lines.append(line)
+    # Dhan's written answer, ticket 6788043, 2026-12-08.  It names the reason only: the files stay expected and counted as missing.
+    older = [x for x in rep.get("not_stored", []) if x.startswith("SENSEX_") and x.split("_")[2] < DHAN_BSE_FROM]
+    if older:
+        lines.append(f"Of the unsaved files, {len(older)} are SENSEX before 15 May 2023. Dhan says it has no BSE option data before that date. "
+                     "They are still counted as missing.")
     return "\n".join(lines)
 
 
