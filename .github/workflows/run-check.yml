@@ -1,0 +1,37 @@
+name: run-check
+
+# Evening summary of failed cloud jobs to Telegram (owner 2026-12-08). Public repository = free minutes. The log carries counts only.
+on:
+  schedule:
+    - cron: "7 15 * * *"      # 20:37 IST every day; GitHub may start it late, the window covers it
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "1 = count only, send nothing"
+        default: "1"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: run-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: check today's runs
+        env:
+          OWN_TOKEN: ${{ github.token }}
+          KEEPER_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          DRY: ${{ inputs.dry || '0' }}
+        run: python run_check.py
