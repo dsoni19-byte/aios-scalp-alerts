@@ -85,7 +85,7 @@ def send(text):
         except Exception as e:
             j = {"description": type(e).__name__}   # type only: the error text holds the bot token
         log("telegram attempt %d failed: %s" % (attempt, str(j.get("description"))[:80]))
-        time.sleep(5 * attempt)
+        time.sleep(max(5 * attempt, (j.get("parameters") or {}).get("retry_after", 0)))      # Telegram 429: never retry sooner than retry_after
     if not j.get("ok"):
         log("telegram failed: %s" % str(j.get("description"))[:120])
     return bool(j.get("ok"))

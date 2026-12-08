@@ -44,6 +44,7 @@ def send(text):
         return True
     why = ""
     for attempt in range(1, 6):
+        j = {}
         try:
             j = requests.post("https://api.telegram.org/bot%s/sendMessage" % os.environ["TELEGRAM_BOT_TOKEN"].strip(), timeout=20,
                               json={"chat_id": os.environ["PRICE_SCALPING_CHAT_ID"].strip(), "text": text[:4000]}).json()
@@ -53,7 +54,7 @@ def send(text):
         except Exception as e:
             why = type(e).__name__          # type only: the error text holds the bot token
         print("telegram attempt %d failed: %s" % (attempt, why), flush=True)
-        time.sleep(5 * attempt)
+        time.sleep(max(5 * attempt, (j.get("parameters") or {}).get("retry_after", 0)))      # Telegram 429: never retry sooner than retry_after
     return False
 
 

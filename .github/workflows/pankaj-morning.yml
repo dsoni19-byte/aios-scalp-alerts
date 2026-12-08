@@ -76,4 +76,5 @@ jobs:
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run price-scalp.yml -R "${{ github.repository }}" -f dry_run="${{ inputs.dry_run || '0' }}"
+          KICK_DRY_RUN: ${{ inputs.dry_run || '0' }}
+        run: gh workflow run price-scalp.yml -R "${{ github.repository }}" -f dry_run="$KICK_DRY_RUN"
