@@ -26,8 +26,8 @@ jobs:
       matrix:
         part: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: pip install requests cryptography
@@ -47,7 +47,7 @@ jobs:
           rm -f state/token.enc
           test -f out/replies.jsonl || exit 0
           python -c "import os,gzip;from cryptography.fernet import Fernet as F;open('open.enc','wb').write(F(os.environ['TOKEN_ENC_KEY'].strip().encode()).encrypt(gzip.compress(open('out/replies.jsonl','rb').read())))"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: open-part-${{ matrix.part }}
