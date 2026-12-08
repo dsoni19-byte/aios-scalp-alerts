@@ -218,6 +218,13 @@ def main():
     if refill_files:   # supervised run of the second ask only
         refill.run(Dhan(), state, deadline, refill_files)
         return 0
+    if not max_chunks:   # first, while recent contracts are still active; a failure here never stops the fill
+        try:
+            import option_store_contracts as contracts
+            contracts.run(Dhan())
+        except Exception as e:  # noqa: BLE001
+            log(f"contract copy failed: {type(e).__name__}: {str(e)[:150]}")
+            alert(f"Option store: today's exact-contract copy failed ({type(e).__name__}). The hourly run tries again.")
     todo = [(ul, lo, hi) for lo, hi in chunks(today) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
     log(f"stored {len(names)}; not stored {len(todo)}")
     # a chunk older than 30 days that Dhan answered with no rows is asked again weekly, not hourly
