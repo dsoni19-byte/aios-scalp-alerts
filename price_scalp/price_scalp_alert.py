@@ -211,7 +211,7 @@ def main():
         return 0
     if now_minute() > LATEST_START:
         send("PRICE SCALPING - %s: started too late for the 9:16 price, so no message today." % day)
-        return 1
+        return 0 if DRY else 1
     wait_until(9, 16, 4)
     try:
         tok, cid = pm.dhan_token()

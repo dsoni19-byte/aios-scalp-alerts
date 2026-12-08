@@ -65,3 +65,15 @@ jobs:
           name: charts
           path: chart_*.png
           if-no-files-found: ignore
+
+  # separate small job: starts the 'price-scalp' alerts on the same punctual 09:15 timer; it does not touch the job above
+  kick-price-scalp:
+    if: ${{ inputs.as_of == '' && inputs.force != '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run price-scalp.yml -R "${{ github.repository }}" -f dry_run="${{ inputs.dry_run || '0' }}"
