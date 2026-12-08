@@ -33,6 +33,7 @@ jobs:
         id: gate
         env:
           GH_TOKEN: ${{ github.token }}
+          MOST: ${{ secrets.OIPULSE_TOKEN != '' && '1128' || '1125' }}   # without that login the 3 option files cannot be checked: do not run again for nothing
         shell: bash
         run: |
           already=$(gh release view midnight-sent -R "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null || echo -1)
@@ -41,7 +42,7 @@ jobs:
           if [ "${{ github.event_name }}" = "schedule" ]; then
             today=$(TZ=UTC-5:30 date +%F)
             [[ "$today" < "2026-12-09" || "$today" > "2026-12-11" ]] && go=no
-            [ "$already" = "1128" ] && go=no
+            [ "$already" -ge "$MOST" ] && go=no
           fi
           echo "go=$go" >> "$GITHUB_OUTPUT"
           echo "already=$already" >> "$GITHUB_OUTPUT"
