@@ -1,0 +1,51 @@
+name: price-scalp
+
+# PRICE SCALPING practice alerts -> private Telegram channel. Alert only, never orders. NOT proven.
+# Started each weekday at 09:15 IST by the 'kick-price-scalp' job in pankaj-morning (which cron-job.org starts).
+# No secret is stored in this repository: keys live in Actions secrets; the encrypted Dhan token is fetched fresh each run.
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "1 = print instead of sending Telegram"
+        default: "0"
+      as_of:
+        description: "testing: past dates YYYY-MM-DD,YYYY-MM-DD (use with dry_run=1)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: price-scalp-${{ inputs.dry_run }}
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - name: rule check
+        run: python price_scalp/test_price_scalp.py
+      - name: fetch the encrypted Dhan token (kept current by the private token-keeper repo)
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+        run: |
+          mkdir -p state
+          gh api -H "Accept: application/vnd.github.raw" repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc > state/token.enc
+          test -s state/token.enc
+      - name: price scalping alerts
+        env:
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          PRICE_SCALPING_CHAT_ID: ${{ vars.PRICE_SCALPING_CHAT_ID }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          AS_OF: ${{ inputs.as_of }}
+          PYTHONPATH: .
+        run: python price_scalp/price_scalp_alert.py
