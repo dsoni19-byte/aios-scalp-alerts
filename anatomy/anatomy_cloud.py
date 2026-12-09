@@ -78,15 +78,27 @@ def main():
     hdr = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
 
     def get(url, **kw):
-        for n in range(8):
+        last = "no reply"
+        for a in range(8):
+            pause = 0
             try:
                 r = requests.get(url, timeout=90, **kw)
                 if r.status_code == 200:
                     return r
-            except requests.RequestException:
-                pass
-            time.sleep(5 * (n + 1))
-        raise SystemExit("download failed")
+                last = "HTTP %d" % r.status_code
+                if r.status_code in (403, 429, 502, 503):
+                    h = r.headers
+                    if str(h.get("retry-after", "")).isdigit():
+                        pause = int(h["retry-after"])
+                    elif h.get("x-ratelimit-remaining") == "0" and str(h.get("x-ratelimit-reset", "")).isdigit():
+                        pause = int(h["x-ratelimit-reset"]) - int(time.time())
+                    pause = max(0, min(pause, 600))
+            except requests.RequestException as e:
+                last = type(e).__name__
+            wait = max(5 * (a + 1), pause)
+            print("download retry", a + 1, "of 8:", last, "- waiting", wait, "s", flush=True)
+            time.sleep(wait)
+        raise SystemExit("download failed: " + last)
 
     assets = []
     for year in range(2021, 2027):
