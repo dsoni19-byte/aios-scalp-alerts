@@ -76,7 +76,8 @@ def collect(dhan, ul, day, today):
         return None, err
     data = chain.get("data") or {}
     ids = {(float(k), side): v[side]["security_id"] for k, v in (data.get("oc") or {}).items() for side in ("ce", "pe") if (v.get(side) or {}).get("security_id")}
-    atm = rolling_atm(dhan, ul, day)
+    # Dhan (reply #6793495, 2026-12-08): the rolling API is for expired contracts, ask it for finished days only.  Today's strike range comes from the spot price.
+    atm = {} if day == today else rolling_atm(dhan, ul, day)
     if atm is None:
         return None, "rolling not answered"
     strikes = [k for side in atm.values() for _, k in side.values()]
@@ -143,6 +144,8 @@ def days_to_try(t):
 
 
 def run(dhan):
+    import option_store_budget as b
+    dhan.limit = b.HARD   # the copy of a day that is about to expire may use the margin above the store's own budget
     t = now().astimezone(IST)
     today = t.date().isoformat()
     names, tags = saved_files()
