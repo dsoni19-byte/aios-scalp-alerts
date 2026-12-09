@@ -114,9 +114,12 @@ class Dhan:
     def __init__(self):
         self.next_slot = 0.0
         self.lock = threading.Lock()
+        self.limit = None   # None: the store's daily budget; the contract copy raises it (option_store_budget)
         self.load_token()
 
     def wait_slot(self):
+        import option_store_budget as b
+        b.budget.take(self.limit or b.LIMIT)   # every request is counted before it is sent (Dhan: 100,000 a day)
         with self.lock:
             slot = max(time.monotonic(), self.next_slot)
             self.next_slot = slot + (GAP_OPEN if market_open() else GAP_CLOSED)
@@ -223,6 +226,9 @@ def main():
             import option_store_contracts as contracts
             contracts.run(Dhan())
         except Exception as e:  # noqa: BLE001
+            import option_store_budget as b
+            if isinstance(e, b.Spent):
+                raise
             log(f"contract copy failed: {type(e).__name__}: {str(e)[:150]}")
             alert(f"Option store: today's exact-contract copy failed ({type(e).__name__}). The hourly run tries again.")
     todo = [(ul, lo, hi) for lo, hi in chunks(today) for ul in UNDERLYINGS if f"{ul}_{lo}_{hi}.json.gz.enc" not in names]
@@ -278,9 +284,25 @@ def main():
     return 0
 
 
+def entry():
+    import option_store_budget as b
+    try:
+        return main()
+    except b.Spent as e:   # Dhan allows 100,000 requests a day; the store stops earlier and carries on after midnight (IST)
+        log(f"daily request budget used up: {e}")
+        if b.budget.first_alert():
+            alert(f"Option price store paused for today: {b.budget.used} Dhan requests used (Dhan allows 100,000 a day). Saved files are kept; it carries on after midnight by itself. Nothing for you to do.")
+        return 0   # not a failed run (no failure e-mail)
+    finally:
+        try:
+            b.budget.flush()
+        except Exception as e:  # noqa: BLE001
+            log(f"request count not flushed: {type(e).__name__}")
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(entry())
     except Exception as e:  # noqa: BLE001 - message only, never a request or token
         log(f"failed: {type(e).__name__}: {str(e)[:150]}")
         alert(f"Option store run failed: {type(e).__name__}")
