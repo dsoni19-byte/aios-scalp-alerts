@@ -22,7 +22,10 @@ from option_store import UNDERLYINGS, alert, chunks, fernet, gh, log, now, store
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HERE = os.path.dirname(os.path.abspath(__file__))
-DHAN_BSE_FROM = "2023-05-15"   # first date of BSE option data in Dhan's expired option APIs
+# Owner decision D60 (2026-12-10): BSE had no SENSEX option contracts in this window (its expiry list has none from 1 Jul 2021 to 18 May 2023; its daily
+# files from 1 Dec 2021 list only SENSEX 50; SENSEX options appear in the file of 15 May 2023).  Evidence: research/sensex_no_options_2026-12-10.
+# SENSEX only, whole files inside the window only; a stored file is still checked.
+NO_SENSEX_OPTIONS = ("2021-12-01", "2023-05-14")
 
 
 def calendar():
@@ -74,6 +77,9 @@ def assess(docs, expected_chunks, holidays, specials):
             per_day[(ul, d.isoformat())] = [c.get(d.isoformat(), 0) for c in counts.values()]
             d += dt.timedelta(days=1)
     any_rows = {day for (_, day), c in per_day.items() if any(c)}
+    no_contracts = {x for x in expected_chunks - seen
+                    if x[0] == "SENSEX" and NO_SENSEX_OPTIONS[0] <= x[1] and x[2] <= NO_SENSEX_OPTIONS[1]}
+    expected_chunks = expected_chunks - no_contracts
     no_file, holiday_only = collections.Counter(), set()
     for ul, lo, hi in expected_chunks - seen:
         d, end = dt.date.fromisoformat(lo), dt.date.fromisoformat(hi)
@@ -85,7 +91,8 @@ def assess(docs, expected_chunks, holidays, specials):
             per_day.update({(ul, x): [] for x in days})
     expected_chunks = expected_chunks - holiday_only
     out = {"expected_chunks": len(expected_chunks), "stored_chunks": len(seen & expected_chunks),
-           "not_stored": sorted("_".join(x) for x in expected_chunks - seen), "indices": {}}
+           "not_stored": sorted("_".join(x) for x in expected_chunks - seen),
+           "no_contracts": sorted("_".join(x) for x in no_contracts), "indices": {}}
     for ul in UNDERLYINGS:
         r = {"expected_days": 0, "complete_days": 0, "holiday_days": 0, "no_data_any_index": [], "missing_days": [], "short_days": {},
              "expected_rows": 0, "present_rows": 0, "no_file_days": no_file[ul]}
@@ -130,11 +137,8 @@ def message(rep):
         if r["conflicting_days"]:
             line += f" Minutes with two different prices: {sum(r['conflicting_days'].values())} on {len(r['conflicting_days'])} days."
         lines.append(line)
-    # Dhan's written answer, ticket 6788043, 2026-12-08.  It names the reason only: the files stay expected and counted as missing.
-    older = [x for x in rep.get("not_stored", []) if x.startswith("SENSEX_") and x.split("_")[2] < DHAN_BSE_FROM]
-    if older:
-        lines.append(f"Of the unsaved files, {len(older)} are SENSEX before 15 May 2023. Dhan says it has no BSE option data before that date. "
-                     "They are still counted as missing.")
+    if rep.get("no_contracts"):
+        lines.append(f"Left out: {len(rep['no_contracts'])} SENSEX files before 15 May 2023. BSE had no SENSEX options then, so there is nothing to collect.")
     return "\n".join(lines)
 
 
