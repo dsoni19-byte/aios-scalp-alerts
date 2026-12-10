@@ -181,6 +181,8 @@ def documents(tags):
                 break
             err = r.stderr.decode(errors="replace").strip()
             log(f"download {tag} attempt {attempt}: {err[-160:]}")
+            if "rate limit" in err.lower():   # asking again before the reset is against GitHub's rule
+                raise RuntimeError(f"cannot download {tag}: rate limit")
             if attempt == 4:
                 raise RuntimeError(f"cannot download {tag}: " + err[-100:])
             time.sleep(60 * attempt)
@@ -214,9 +216,42 @@ def main():
     return 0
 
 
+def limit_status():
+    """-> (requests left, reset time in epoch seconds) or None.  Asking this does not count against GitHub's limit."""
+    r = gh("api", "rate_limit", "--jq", ".resources.core | [.remaining, .reset] | @tsv")
+    try:
+        left, reset = r.stdout.decode().split()
+        return int(left), int(reset)
+    except ValueError:
+        return None
+
+
+def limit_wait(error, status, at):
+    """-> seconds to wait for GitHub's hourly limit to reset, or None when the failure is something else."""
+    if "rate limit" not in error.lower() and not (status and status[0] == 0):
+        return None
+    wait = status[1] - at + 60 if status and status[1] > at else 3660
+    return int(min(wait, 3660))
+
+
+def run():
+    """One check.  When GitHub's hourly limit is reached: say so, wait for the reset, then check once more."""
+    try:
+        return main()
+    except Exception as e:  # noqa: BLE001
+        wait = limit_wait(str(e), limit_status(), time.time())
+        if wait is None:
+            raise
+        again = (now() + dt.timedelta(seconds=wait)).strftime("%H:%M")
+        log(f"GitHub's hourly limit is reached, waiting {wait} seconds")
+        alert(f"Option store check paused: GitHub's hourly limit is reached. Nothing is lost. It continues by itself at {again} IST.")
+        time.sleep(wait)
+        return main()
+
+
 if __name__ == "__main__":
     try:
-        sys.exit(main())
+        sys.exit(run())
     except Exception as e:  # noqa: BLE001 - message only, never data or a token
         log(f"failed: {type(e).__name__}: {str(e)[:150]}")
         alert(f"Option store check failed: {type(e).__name__}")
