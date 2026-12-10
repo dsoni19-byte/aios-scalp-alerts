@@ -12,6 +12,7 @@ import gzip
 import json
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -62,9 +63,31 @@ def conflicting_minutes(series):
     return {d: len(v) for d, v in bad.items()}
 
 
+def other_index_rows(doc):
+    """-> {date: rows} that carry another index's price (Dhan sends them, found 2026-12-10).  All series of a minute share one index price: a row more
+    than 2% from the minute's middle value, or a minute more than 10% from the day's middle value, is not this index."""
+    at = collections.defaultdict(list)
+    for s in doc["series"].values():
+        for t, sp in zip((s or {}).get("timestamp") or [], (s or {}).get("spot") or []):
+            if sp:
+                at[t].append(sp)
+    mid = {t: statistics.median(v) for t, v in at.items()}
+    days = collections.defaultdict(list)
+    for t, v in mid.items():
+        days[(t + 19800) // 86400].append(v)
+    day_mid = {d: statistics.median(v) for d, v in days.items()}
+    bad = collections.Counter()
+    for t, values in at.items():
+        far = abs(mid[t] / day_mid[(t + 19800) // 86400] - 1) > 0.10
+        n = len(values) if far else sum(1 for sp in values if abs(sp / mid[t] - 1) > 0.02)
+        if n:
+            bad[dt.datetime.fromtimestamp(t, IST).date().isoformat()] += n
+    return dict(bad)
+
+
 def assess(docs, expected_chunks, holidays, specials):
     """docs: iterable of stored documents.  expected_chunks: set of (underlying, from, to)."""
-    seen, per_day, twice = set(), {}, collections.Counter()
+    seen, per_day, twice, foreign = set(), {}, collections.Counter(), collections.Counter()
     for doc in docs:
         ul = doc["underlying"]
         seen.add((ul, doc["from"], doc["to"]))
@@ -72,6 +95,8 @@ def assess(docs, expected_chunks, holidays, specials):
         for v in doc["series"].values():
             for day, n in conflicting_minutes(v).items():
                 twice[(ul, day)] += n
+        for day, n in other_index_rows(doc).items():
+            foreign[(ul, day)] += n
         d, end = dt.date.fromisoformat(doc["from"]), dt.date.fromisoformat(doc["to"])
         while d <= end:
             per_day[(ul, d.isoformat())] = [c.get(d.isoformat(), 0) for c in counts.values()]
@@ -116,8 +141,10 @@ def assess(docs, expected_chunks, holidays, specials):
             else:
                 r["complete_days"] += 1
         r["conflicting_days"] = {day: n for (u, day), n in sorted(twice.items()) if u == ul}
+        r["other_index_days"] = {day: n for (u, day), n in sorted(foreign.items()) if u == ul}
         out["indices"][ul] = r
-    out["complete"] = not out["not_stored"] and all(not (r["no_data_any_index"] or r["missing_days"] or r["short_days"] or r["conflicting_days"]) for r in out["indices"].values())
+    out["complete"] = not out["not_stored"] and all(not (r["no_data_any_index"] or r["missing_days"] or r["short_days"] or r["conflicting_days"]
+                                                          or r["other_index_days"]) for r in out["indices"].values())
     return out
 
 
@@ -136,6 +163,8 @@ def message(rep):
             line += f" Empty days, holiday not confirmed: {len(r['no_data_any_index'])}."
         if r["conflicting_days"]:
             line += f" Minutes with two different prices: {sum(r['conflicting_days'].values())} on {len(r['conflicting_days'])} days."
+        if r.get("other_index_days"):
+            line += f" Wrong rows from another index: {sum(r['other_index_days'].values())} on {len(r['other_index_days'])} days."
         lines.append(line)
     if rep.get("no_contracts"):
         lines.append(f"Left out: {len(rep['no_contracts'])} SENSEX files before 15 May 2023. BSE had no SENSEX options then, so there is nothing to collect.")
