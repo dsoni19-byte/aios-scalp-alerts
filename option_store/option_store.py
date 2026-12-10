@@ -80,7 +80,7 @@ def stored_assets():
     """Names of every stored chunk.  A failed listing raises: it must never read as 'nothing stored'."""
     r = gh("api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", ".[] | select(.tag_name|startswith(\"option-store-\")) | .tag_name")
     if r.returncode:
-        raise RuntimeError("cannot list releases")
+        raise RuntimeError("cannot list releases: " + r.stderr.decode(errors="replace").strip()[-110:])
     names, tags = set(), r.stdout.decode().split()
     for tag in tags:
         a = gh("release", "view", tag, "--json", "assets", "--jq", ".assets[].name")
