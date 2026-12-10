@@ -1,0 +1,28 @@
+name: option-store-fix-index
+
+# One-off repair (owner decision D61): removes rows of another index from the stored option files. Manual start only. Safe to run again.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: option-store-fix-index
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install cryptography
+      - name: remove rows of another index
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -u option_store/fix_other_index.py --apply --list option_store/other_index_files.txt
