@@ -46,3 +46,15 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           AS_OF: ${{ inputs.as_of }}
         run: python nr7_alert.py
+
+  # separate small job: starts the option price store on this punctual 16:15 timer (GitHub's own hourly timer runs hours late); it does not touch the job above
+  kick-option-store:
+    if: ${{ inputs.as_of == '' && inputs.dry_run != '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run option-store.yml -R "${{ github.repository }}"
