@@ -7,7 +7,7 @@ file; open interest comes from the source.  A stored row is never changed; a min
 release option-before-source-fill before the stored file is replaced.
 
   python add_other_source.py --test                    no network
-  python add_other_source.py [--apply] [names ...]     all files in the rows file when no name is given; dry run without --apply
+  python add_other_source.py [--apply] [--source hf|upstox] [names ...]     all files in the rows file when no name is given; dry run without --apply
 Safe to run again: a file that already holds its rows adds nothing.  Key: env TOKEN_ENC_KEY (cloud) or the key file; never printed.
 """
 import bisect
@@ -28,7 +28,8 @@ from fix_other_index import KEY_FILE, gh   # same helpers: waits out a network o
 KEEP_TAG = "option-before-source-fill"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCE = "huggingface thetrademarkk/india-index-options-1m @0f4800e43e6f96cec0794369d78eb4d3c4211ef5 (CC BY-NC 4.0, unofficial)"
+SOURCES = {"hf": "huggingface thetrademarkk/india-index-options-1m @0f4800e43e6f96cec0794369d78eb4d3c4211ef5 (CC BY-NC 4.0, unofficial)",
+           "upstox": "huggingface rissin/nse-options-intraday @8f7739cab3f38abdcbc6332a6d0a83e1341326e3 (Upstox expired-API candles, licence other, unofficial)"}
 COLUMNS = ["iv", "oi", "strike", "spot", "open", "high", "low", "close", "volume", "timestamp"]
 
 
@@ -36,7 +37,7 @@ def series_key(side, offset):
     return f"{side}|ATM" + (f"{offset:+d}" if offset else "")
 
 
-def add_rows(doc, rows):
+def add_rows(doc, rows, label="hf"):
     """rows: dicts with side, offset, epoch, strike, open, high, low, close, volume, oi.  -> (added, skipped {reason: count}).  Changes doc in place."""
     at = collections.defaultdict(list)
     for s in doc["series"].values():
@@ -64,10 +65,12 @@ def add_rows(doc, rows):
         for c in [c for c, col in s.items() if isinstance(col, list) and len(col) == n]:
             s[c].insert(at_i, value.get(c))
         added += 1
-        record.append([key, t])
+        record.append([key, t] if label == "hf" else [key, t, label])
     if added:
         doc["rows"] += added
-        meta = doc.setdefault("other_source", {"source": SOURCE, "rows": []})
+        meta = doc.setdefault("other_source", {"source": SOURCES["hf"], "rows": []})
+        if label != "hf":
+            meta.setdefault("also", {})[label] = SOURCES[label]
         meta["rows"] += record
     return added, dict(skipped)
 
@@ -116,11 +119,13 @@ def test():
 def main(argv):
     from cryptography.fernet import Fernet
     apply = "--apply" in argv
-    by_file = read_rows(os.path.join(HERE, "other_source_rows.csv.enc"))
-    names = [a for a in argv if not a.startswith("--")] or sorted(by_file)
+    label = argv[argv.index("--source") + 1] if "--source" in argv else "hf"
+    keep = KEEP_TAG if label == "hf" else f"{KEEP_TAG}-{label}"   # one release of originals per source
+    by_file = read_rows(os.path.join(HERE, "other_source_rows.csv.enc" if label == "hf" else f"other_source_rows_{label}.csv.enc"))
+    names = [a for a in argv if not a.startswith("--") and a != label] or sorted(by_file)
     key = Fernet(secret().encode())
-    if apply and gh("release", "view", KEEP_TAG, "--json", "tagName").returncode:
-        if gh("release", "create", KEEP_TAG, "--title", KEEP_TAG, "--notes", "Files as they were before rows from another source were added.", "--latest=false").returncode:
+    if apply and gh("release", "view", keep, "--json", "tagName").returncode:
+        if gh("release", "create", keep, "--title", keep, "--notes", "Files as they were before rows from another source were added.", "--latest=false").returncode:
             raise SystemExit("cannot create the release for originals")
     total, failed, queue, retried = 0, [], list(names), set()
     for k, name in enumerate(queue, 1):
@@ -129,26 +134,26 @@ def main(argv):
             with tempfile.TemporaryDirectory() as tmp:
                 r = gh("release", "download", f"option-store-{year}", "-p", name, "-D", tmp)
                 path = os.path.join(tmp, name)
-                if r.returncode and b"no assets match" in r.stderr and not gh("release", "download", KEEP_TAG, "-p", name + ".original", "-D", tmp).returncode:
+                if r.returncode and b"no assets match" in r.stderr and not gh("release", "download", keep, "-p", name + ".original", "-D", tmp).returncode:
                     os.replace(path + ".original", path)   # a replacement broke half way: rebuild from the kept original
                 elif r.returncode:
                     raise RuntimeError("download failed: " + r.stderr.decode(errors="replace").strip()[-120:])
                 with open(path, "rb") as f:
                     raw = f.read()
                 doc = json.loads(gzip.decompress(key.decrypt(raw)))
-                added, skipped = add_rows(doc, by_file[name])
+                added, skipped = add_rows(doc, by_file[name], label)
                 if apply and added:
                     keep_as = os.path.join(tmp, name + ".original")
                     with open(keep_as, "wb") as f:
                         f.write(raw)
-                    r = gh("release", "upload", KEEP_TAG, keep_as)   # never --clobber: an original is never overwritten
+                    r = gh("release", "upload", keep, keep_as)   # never --clobber: an original is never overwritten
                     if r.returncode and b"already exists" not in r.stderr:
                         raise RuntimeError("cannot keep the original, file left unchanged")
-                    doc.setdefault("corrections", []).append({"at": dt.datetime.now(IST).isoformat(timespec="seconds"), "other_source_rows_added": added, "original_in": KEEP_TAG})
+                    doc.setdefault("corrections", []).append({"at": dt.datetime.now(IST).isoformat(timespec="seconds"), "other_source_rows_added": added, "source": label, "original_in": keep})
                     with open(path, "wb") as f:
                         f.write(key.encrypt(gzip.compress(json.dumps(doc, separators=(",", ":")).encode())))
                     if gh("release", "upload", f"option-store-{year}", path, "--clobber").returncode:
-                        raise RuntimeError(f"SAVE FAILED, restore from {KEEP_TAG}")
+                        raise RuntimeError(f"SAVE FAILED, restore from {keep}")
                 total += added
                 print(f"{k}/{len(queue)} {name} added {added} of {len(by_file[name])} {skipped or ''}" + ("" if apply else " (dry run)"), flush=True)
         except Exception as e:  # noqa: BLE001
