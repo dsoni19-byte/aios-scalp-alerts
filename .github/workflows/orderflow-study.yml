@@ -1,0 +1,26 @@
+name: orderflow-study
+
+# One-off, manual only (no schedule). Decrypts the recorded BANKNIFTY order-flow days in memory and runs the pre-registered
+# study; the result goes ONLY to the owner's private Telegram chat. The public log shows counts only. Never places orders.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography pandas numpy
+      - name: run study
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+        run: python orderflow/orderflow_study.py
