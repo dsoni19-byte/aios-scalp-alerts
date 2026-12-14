@@ -1,9 +1,11 @@
 name: orderflow-study
 
-# One-off, manual only (no schedule). Decrypts the recorded BANKNIFTY order-flow days in memory and runs the pre-registered
+# Manual, plus one yearly timer on 3 Jan (the owner's requested rerun; disable the workflow afterwards). Decrypts the recorded BANKNIFTY order-flow days in memory and runs the pre-registered
 # study; the result goes ONLY to the owner's private Telegram chat. The public log shows counts only. Never places orders.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "30 14 3 1 *"   # once a year: 3 Jan 20:00 IST (owner 2026-12-14: rerun around 3 Jan 2027, when >=20 usable days may exist)
 
 permissions:
   contents: read
