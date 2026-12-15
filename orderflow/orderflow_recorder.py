@@ -53,6 +53,8 @@ HOLIDAYS = {"2026-12-25"}  # NSE 2026 list remainder; add the 2027 list in Decem
 # end moved 15:42 -> 15:47 on 2026-12-07: index derivatives trade to 15:45 from that day (CAS change, broker notices)
 WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 47))}
 HANDOFF_AT = (12, 5)
+OPEN_SEND_AT = (9, 18)  # both opening minutes (09:15, 09:16) are complete
+OPEN_MINUTES = ("09:15", "09:16")
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
 TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_raw_utc", "atp", "volume", "total_sell_qty",
@@ -163,6 +165,7 @@ class Recorder:
         self.gaps = []        # [start, end, reason]
         self.down_since = None
         self.handed_off = False
+        self.open_tries, self.open_done, self.open_last = 0, False, 0.0  # 09:18 opening-2-minute message (owner 2026-12-15)
 
     def on_packet(self, b):
         code = b[0]
@@ -270,7 +273,25 @@ class Recorder:
             self.gaps.append([self.down_since, now().isoformat(timespec="seconds"), "disconnected until end of window"])
         self.raw.close()
 
+    def maybe_open_send(self):
+        """Part 1 only: at 09:18 post the first-2-minute (09:15+09:16) total buy/sell to the private Order Flow channel.
+        Never lets a failure touch the recording; up to 3 attempts, 30 s apart."""
+        if self.part != "1" or self.open_done or self.open_tries >= 3 or os.environ.get("FORCE") == "1":
+            return
+        if (now().hour, now().minute) < OPEN_SEND_AT or time.monotonic() - self.open_last < 30:
+            return
+        self.open_tries += 1
+        self.open_last = time.monotonic()
+        try:
+            ok = send_open_message(self.day, build_orderflow(self.rows))
+        except Exception as e:  # noqa: BLE001
+            log(f"opening message failed: {type(e).__name__}")
+            ok = False
+        self.open_done = ok
+        self.events.append([now().isoformat(timespec="seconds"), f"opening message try {self.open_tries} ok={ok}"])
+
     def maybe_handoff(self):
+        self.maybe_open_send()
         if self.part != "1" or self.handed_off or os.environ.get("HANDOFF_DISPATCH") != "1":
             return
         if (now().hour, now().minute) >= HANDOFF_AT:
@@ -321,6 +342,38 @@ def build_orderflow(rows):
         out.append([sym, minute, b["o"], b["h"], b["l"], b["c"], b["buy"], b["sell"], b["unk"], b["buy"] - b["sell"],
                     b["buy"] + b["sell"] + b["unk"], poc, "quote+tick rule on feed snapshots (approx.)"])
     return out
+
+
+def open_text(day, table):
+    """Total BUY / SELL traded quantity over 09:15+09:16 per underlying (near month = most volume); a missing minute is stated."""
+    out = [f"Order Flow - first 2 min (09:15-09:16) - {day}"]
+    for und in ("BANKNIFTY", "NIFTY"):
+        rows = [r for r in table[1:] if r[0].split("-")[0] == und and r[1] in OPEN_MINUTES]
+        if not rows:
+            out.append(f"\n{und}: DATA MISSING (not 'no trading')")
+            continue
+        vol = {}
+        for r in rows:
+            vol[r[0]] = vol.get(r[0], 0) + r[10]
+        sym = max(vol, key=vol.get)
+        mine = [r for r in rows if r[0] == sym]
+        if {r[1] for r in mine} != set(OPEN_MINUTES):
+            out.append(f"\n{und}: DATA MISSING for {sorted(set(OPEN_MINUTES) - {r[1] for r in mine})} (not 'no trading')")
+            continue
+        out.append(f"\n{und}\nBUY  {sum(r[6] for r in mine)}\nSELL {sum(r[7] for r in mine)}")
+    return "\n".join(out)
+
+
+def send_open_message(day, table):
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ORDERFLOW_CHAT_ID", "").strip()
+    text = open_text(day, table)
+    if not bot or not chat or os.environ.get("DRY_RUN") == "1":
+        log("OPENING MESSAGE (not sent): " + text.replace("\n", " | "))
+        return os.environ.get("DRY_RUN") == "1"
+    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=20, data={"chat_id": chat, "text": text})
+    ok = bool(r.ok and r.json().get("ok"))
+    log(f"opening message telegram ok={ok} HTTP {r.status_code}")
+    return ok
 
 
 def write_enc(path, data):
