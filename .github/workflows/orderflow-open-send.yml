@@ -1,0 +1,31 @@
+name: orderflow-open-send
+
+# Manual one-off: posts the first-2-minute total buy/sell for the given days to the owner's private Order Flow channel.
+# Decrypts in memory; public log shows only status codes. Never places orders.
+on:
+  workflow_dispatch:
+    inputs:
+      days:
+        description: "comma-separated dates, e.g. 2026-12-08,2026-12-09,2026-12-10"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography pandas
+      - name: send
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ORDERFLOW_CHAT_ID: "-1005868698296"
+          DAYS: ${{ inputs.days }}
+        run: python orderflow/orderflow_open_send.py
