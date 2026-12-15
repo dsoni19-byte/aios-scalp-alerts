@@ -289,6 +289,8 @@ class Recorder:
             ok = False
         self.open_done = ok
         self.events.append([now().isoformat(timespec="seconds"), f"opening message try {self.open_tries} ok={ok}"])
+        if not ok and self.open_tries >= 3:  # cloud-side watch: the owner's PC may be off, so a failed send must announce itself
+            alert(f"Order Flow opening message {self.day}: NOT delivered after 3 tries. Check the part 1 run log.")
 
     def maybe_handoff(self):
         self.maybe_open_send()
