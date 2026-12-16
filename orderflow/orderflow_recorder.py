@@ -55,6 +55,7 @@ WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 47))}
 HANDOFF_AT = (12, 5)
 OPEN_SEND_AT = (9, 18)  # both opening minutes (09:15, 09:16) are complete
 OPEN_MINUTES = ("09:15", "09:16")
+EACH_MINUTES = tuple(f"09:{m}" for m in range(17, 25))  # one message per minute, 09:17..09:24, each just after it ends (owner 2026-12-16)
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
 TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_raw_utc", "atp", "volume", "total_sell_qty",
@@ -166,6 +167,7 @@ class Recorder:
         self.down_since = None
         self.handed_off = False
         self.open_tries, self.open_done, self.open_last = 0, False, 0.0  # 09:18 opening-2-minute message (owner 2026-12-15)
+        self.each_i, self.each_tries, self.each_last = 0, 0, 0.0  # per-minute messages
 
     def on_packet(self, b):
         code = b[0]
@@ -292,8 +294,31 @@ class Recorder:
         if not ok and self.open_tries >= 3:  # cloud-side watch: the owner's PC may be off, so a failed send must announce itself
             alert(f"Order Flow opening message {self.day}: NOT delivered after 3 tries. Check the part 1 run log.")
 
+    def maybe_minute_send(self):
+        """Part 1 only: after each minute 09:17..09:24 ends, post its total buy/sell. Up to 3 tries, 10 s apart; never
+        lets a failure touch the recording."""
+        if self.part != "1" or self.each_i >= len(EACH_MINUTES) or os.environ.get("FORCE") == "1":
+            return
+        minute = EACH_MINUTES[self.each_i]
+        hh, mm = int(minute[:2]), int(minute[3:])
+        if (now().hour, now().minute, now().second) < (hh, mm + 1, 5) or time.monotonic() - self.each_last < 10:
+            return
+        self.each_tries += 1
+        self.each_last = time.monotonic()
+        try:
+            ok = send_order_text(minute_text(self.day, minute, build_orderflow(self.rows)))
+        except Exception as e:  # noqa: BLE001
+            log(f"minute message {minute} failed: {type(e).__name__}")
+            ok = False
+        self.events.append([now().isoformat(timespec="seconds"), f"minute message {minute} try {self.each_tries} ok={ok}"])
+        if ok or self.each_tries >= 3:
+            if not ok:
+                alert(f"Order Flow {minute} message {self.day}: NOT delivered after 3 tries.")
+            self.each_i, self.each_tries, self.each_last = self.each_i + 1, 0, 0.0
+
     def maybe_handoff(self):
         self.maybe_open_send()
+        self.maybe_minute_send()
         if self.part != "1" or self.handed_off or os.environ.get("HANDOFF_DISPATCH") != "1":
             return
         if (now().hour, now().minute) >= HANDOFF_AT:
@@ -366,16 +391,33 @@ def open_text(day, table):
     return "\n".join(out)
 
 
-def send_open_message(day, table):
+def minute_text(day, minute, table):
+    """Total BUY / SELL of one minute per underlying; the contract is the one with most volume so far (near month)."""
+    out = [f"Order Flow {minute} - {day}"]
+    for und in ("BANKNIFTY", "NIFTY"):
+        vol = {}
+        for r in table[1:]:
+            if r[0].split("-")[0] == und:
+                vol[r[0]] = vol.get(r[0], 0) + r[10]
+        sym = max(vol, key=vol.get) if vol else None
+        mine = [r for r in table[1:] if r[0] == sym and r[1] == minute]
+        out.append(f"{und}  BUY {mine[0][6]}  SELL {mine[0][7]}" if mine else f"{und}: DATA MISSING (not 'no trading')")
+    return "\n".join(out)
+
+
+def send_order_text(text):
     bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ORDERFLOW_CHAT_ID", "").strip()
-    text = open_text(day, table)
     if not bot or not chat or os.environ.get("DRY_RUN") == "1":
-        log("OPENING MESSAGE (not sent): " + text.replace("\n", " | "))
+        log("ORDER FLOW MESSAGE (not sent): " + text.replace("\n", " | "))
         return os.environ.get("DRY_RUN") == "1"
-    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=20, data={"chat_id": chat, "text": text})
+    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=10, data={"chat_id": chat, "text": text})
     ok = bool(r.ok and r.json().get("ok"))
-    log(f"opening message telegram ok={ok} HTTP {r.status_code}")
+    log(f"order flow message telegram ok={ok} HTTP {r.status_code}")
     return ok
+
+
+def send_open_message(day, table):
+    return send_order_text(open_text(day, table))
 
 
 def write_enc(path, data):
