@@ -39,6 +39,23 @@ def message(day, df):
     return "\n".join(out)
 
 
+def minute_list(day, df, first, last):
+    """One line per minute first..last (inclusive) with total buy/sell of the near-month future."""
+    want = [f"{m // 60:02d}:{m % 60:02d}" for m in range(int(first[:2]) * 60 + int(first[3:]), int(last[:2]) * 60 + int(last[3:]) + 1)]
+    out = [f"Order Flow minute by minute {first}-{last} - {day}"]
+    for und in ("BANKNIFTY", "NIFTY"):
+        d = df[df.symbol.str.split("-").str[0].eq(und)]
+        out.append(f"\n{und}")
+        if d.empty:
+            out.append("DATA MISSING (not 'no trading')")
+            continue
+        d = d[d.symbol == d.groupby("symbol").total_vol.sum().idxmax()]
+        for m in want:
+            r = d[d.minute_ist == m]
+            out.append(f"{m}  BUY {int(r.buy_vol.iloc[0])}  SELL {int(r.sell_vol.iloc[0])}" if len(r) else f"{m}  DATA MISSING")
+    return "\n".join(out)
+
+
 def main():
     ok = 0
     for day in os.environ["DAYS"].split(","):
@@ -46,7 +63,8 @@ def main():
         if df is None:
             print(day, "no file")
             continue
-        msg = message(day.strip(), df)
+        span = os.environ.get("RANGE", "").strip()  # e.g. 09:17-09:25 ; empty = the first-2-minute total
+        msg = minute_list(day.strip(), df, *span.split("-")) if span else message(day.strip(), df)
         if DRY:
             print(msg)
             continue
