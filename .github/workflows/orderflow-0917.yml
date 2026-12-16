@@ -1,0 +1,25 @@
+name: orderflow-0917
+
+# Manual only. Result goes to the owner's private Telegram; public log shows counts only. Never places orders.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  run0917:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography pandas numpy
+      - name: run 9:17 setup
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+        run: python orderflow/orderflow_0917.py
