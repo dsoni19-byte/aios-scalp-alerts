@@ -8,6 +8,10 @@ on:
       days:
         description: "comma-separated dates, e.g. 2026-12-08,2026-12-09,2026-12-10"
         required: true
+      range:
+        description: "optional, minute by minute, e.g. 09:17-09:25 (empty = first 2 minutes total)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -28,4 +32,5 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ORDERFLOW_CHAT_ID: "-1005868698296"
           DAYS: ${{ inputs.days }}
+          RANGE: ${{ inputs.range }}
         run: python orderflow/orderflow_open_send.py
