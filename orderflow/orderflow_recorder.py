@@ -55,7 +55,7 @@ WINDOWS = {"1": ((9, 8), (12, 20)), "2": ((12, 10), (15, 47))}
 HANDOFF_AT = (12, 5)
 OPEN_SEND_AT = (9, 18)  # both opening minutes (09:15, 09:16) are complete
 OPEN_MINUTES = ("09:15", "09:16")
-EACH_MINUTES = tuple(f"09:{m}" for m in range(17, 25))  # one message per minute, 09:17..09:24, each just after it ends (owner 2026-12-16)
+EACH_MINUTES = tuple(f"09:{m}" for m in range(17, 26))  # one message per minute, 09:17..09:25, each just after it ends (owner 2026-12-16)
 OUT_ROOT = os.environ.get("OUT_DIR", "data/orderflow")
 
 TICK_COLS = ["recv_ist", "segment", "security_id", "symbol", "ltp", "ltq", "ltt_raw_utc", "atp", "volume", "total_sell_qty",
@@ -295,7 +295,7 @@ class Recorder:
             alert(f"Order Flow opening message {self.day}: NOT delivered after 3 tries. Check the part 1 run log.")
 
     def maybe_minute_send(self):
-        """Part 1 only: after each minute 09:17..09:24 ends, post its total buy/sell. Up to 3 tries, 10 s apart; never
+        """Part 1 only: after each minute 09:17..09:25 ends, post its total buy/sell. Up to 3 tries, 10 s apart; never
         lets a failure touch the recording."""
         if self.part != "1" or self.each_i >= len(EACH_MINUTES) or os.environ.get("FORCE") == "1":
             return
