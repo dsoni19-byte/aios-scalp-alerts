@@ -168,6 +168,7 @@ class Recorder:
         self.handed_off = False
         self.open_tries, self.open_done, self.open_last = 0, False, 0.0  # 09:18 opening-2-minute message (owner 2026-12-15)
         self.each_i, self.each_tries, self.each_last = 0, 0, 0.0  # per-minute messages
+        self.sig_done, self.sig_tries, self.sig_last = False, 0, 0.0  # 09:17 practice setup to ALGO (owner 2026-12-16)
 
     def on_packet(self, b):
         code = b[0]
@@ -316,7 +317,38 @@ class Recorder:
                 alert(f"Order Flow {minute} message {self.day}: NOT delivered after 3 tries.")
             self.each_i, self.each_tries, self.each_last = self.each_i + 1, 0, 0.0
 
+    def maybe_setup_send(self):
+        """Part 1 only: just after 09:17 starts, post the 09:17 practice setup to the ALGO channel (every day, also
+        'no trade'). Never sends a stale signal after 09:20; never lets a failure touch the recording."""
+        if self.part != "1" or self.sig_done or os.environ.get("FORCE") == "1":
+            return
+        hms = (now().hour, now().minute, now().second)
+        if hms < (9, 17, 3) or time.monotonic() - self.sig_last < 5:
+            return
+        self.sig_last = time.monotonic()
+        try:
+            if hms >= (9, 20, 0):
+                self.sig_done = True
+                if hms < (9, 30, 0):
+                    alert(f"9:17 setup {self.day}: NOT sent to ALGO in time.")
+                return
+            from setup_signal import signal_text
+            gap = any(g[1][11:19] > "09:15:00" and g[0][11:19] < "09:17:00" for g in self.gaps) or \
+                bool(self.down_since and self.down_since[11:19] < "09:17:00")
+            text = signal_text(self.day, build_orderflow(self.rows), gap)
+            if text is None:  # no 09:17 trade yet
+                return
+            self.sig_tries += 1
+            ok = send_algo_text(text)
+            self.sig_done = ok or self.sig_tries >= 3
+            self.events.append([now().isoformat(timespec="seconds"), f"9:17 setup try {self.sig_tries} ok={ok}"])
+            if not ok and self.sig_done:
+                alert(f"9:17 setup {self.day}: NOT delivered to ALGO after 3 tries.")
+        except Exception as e:  # noqa: BLE001
+            log(f"9:17 setup failed: {type(e).__name__}")
+
     def maybe_handoff(self):
+        self.maybe_setup_send()
         self.maybe_open_send()
         self.maybe_minute_send()
         if self.part != "1" or self.handed_off or os.environ.get("HANDOFF_DISPATCH") != "1":
@@ -413,6 +445,17 @@ def send_order_text(text):
     r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=10, data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
     ok = bool(r.ok and r.json().get("ok"))
     log(f"order flow message telegram ok={ok} HTTP {r.status_code}")
+    return ok
+
+
+def send_algo_text(text):
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ALGO_CHAT_ID", "").strip()
+    if not bot or not chat or os.environ.get("DRY_RUN") == "1":
+        log("ALGO MESSAGE (not sent): " + text.replace("\n", " | "))
+        return os.environ.get("DRY_RUN") == "1"
+    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=10, data={"chat_id": chat, "text": text})
+    ok = bool(r.ok and r.json().get("ok"))
+    log(f"ALGO message telegram ok={ok} HTTP {r.status_code}")
     return ok
 
 
