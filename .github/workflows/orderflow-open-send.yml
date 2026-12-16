@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - run: pip install requests cryptography pandas
+      - run: pip install requests cryptography pandas websocket-client
       - name: send
         env:
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
