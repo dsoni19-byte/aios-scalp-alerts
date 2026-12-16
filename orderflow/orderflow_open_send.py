@@ -5,6 +5,7 @@ Buy/sell = recorder approximation (quote + tick rule on feed snapshots), not exc
 import gzip, io, os, sys
 import pandas as pd
 import requests
+from orderflow_recorder import flow_text
 
 MINUTES = ("09:15", "09:16")
 LOCAL, DRY = os.environ.get("LOCAL") == "1", os.environ.get("DRY") == "1"
@@ -24,36 +25,13 @@ def load(day):
 
 
 def message(day, df):
-    out = [f"Order Flow - first 2 min (09:15-09:16) - {day}"]
-    for und in ("BANKNIFTY", "NIFTY"):
-        d = df[df.symbol.str.split("-").str[0].eq(und) & df.minute_ist.isin(MINUTES)]
-        if d.empty:
-            out.append(f"\n{und}: DATA MISSING (not 'no trading')")
-            continue
-        sym = d.groupby("symbol").total_vol.sum().idxmax()  # near month = most volume
-        d = d[d.symbol == sym].drop_duplicates("minute_ist")
-        if set(d.minute_ist) != set(MINUTES):
-            out.append(f"\n{und}: DATA MISSING for {sorted(set(MINUTES) - set(d.minute_ist))} (not 'no trading')")
-            continue
-        out.append(f"\n{und}\nBUY  {int(d.buy_vol.sum())}\nSELL {int(d.sell_vol.sum())}")
-    return "\n".join(out)
-
-
-def minute_list(day, df, first, last):
-    """One line per minute first..last (inclusive) with total buy/sell of the near-month future."""
-    want = [f"{m // 60:02d}:{m % 60:02d}" for m in range(int(first[:2]) * 60 + int(first[3:]), int(last[:2]) * 60 + int(last[3:]) + 1)]
-    out = [f"Order Flow minute by minute {first}-{last} - {day}"]
-    for und in ("BANKNIFTY", "NIFTY"):
-        d = df[df.symbol.str.split("-").str[0].eq(und)]
-        out.append(f"\n{und}")
-        if d.empty:
-            out.append("DATA MISSING (not 'no trading')")
-            continue
-        d = d[d.symbol == d.groupby("symbol").total_vol.sum().idxmax()]
-        for m in want:
-            r = d[d.minute_ist == m]
-            out.append(f"{m}  BUY {int(r.buy_vol.iloc[0])}  SELL {int(r.sell_vol.iloc[0])}" if len(r) else f"{m}  DATA MISSING")
-    return "\n".join(out)
+    """Same layout as the daily messages: RANGE=09:15-09:25 gives those minutes, empty = 09:15 and 09:16."""
+    first, last = (os.environ.get("RANGE", "").strip() or "09:15-09:16").split("-")
+    mins = [f"{k // 60:02d}:{k % 60:02d}" for k in range(int(first[:2]) * 60 + int(first[3:]), int(last[:2]) * 60 + int(last[3:]) + 1)]
+    cols = ["symbol", "minute_ist", "open", "high", "low", "close", "buy_vol", "sell_vol", "unclassified_vol", "delta", "total_vol"]
+    rows = [[r[0], r[1], r[2], r[3], r[4], r[5], int(r[6]), int(r[7]), int(r[8]), int(r[9]), int(r[10])]
+            for r in df[cols].drop_duplicates(["symbol", "minute_ist"]).itertuples(index=False)]
+    return flow_text(day, [cols] + rows, mins)
 
 
 def main():
@@ -63,13 +41,12 @@ def main():
         if df is None:
             print(day, "no file")
             continue
-        span = os.environ.get("RANGE", "").strip()  # e.g. 09:17-09:25 ; empty = the first-2-minute total
-        msg = minute_list(day.strip(), df, *span.split("-")) if span else message(day.strip(), df)
+        msg = message(day.strip(), df)
         if DRY:
             print(msg)
             continue
         r = requests.post(f"https://api.telegram.org/bot{os.environ['TELEGRAM_BOT_TOKEN']}/sendMessage",
-                          json={"chat_id": os.environ["ORDERFLOW_CHAT_ID"], "text": msg}, timeout=20)
+                          json={"chat_id": os.environ["ORDERFLOW_CHAT_ID"], "text": msg, "parse_mode": "HTML"}, timeout=20)
         print(day, "telegram", r.status_code, r.json().get("ok"))
         ok += bool(r.ok)
     return 0 if DRY or ok else 1
