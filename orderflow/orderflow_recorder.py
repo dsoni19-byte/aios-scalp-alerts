@@ -306,7 +306,7 @@ class Recorder:
         self.each_tries += 1
         self.each_last = time.monotonic()
         try:
-            ok = send_order_text(minute_text(self.day, minute, build_orderflow(self.rows)))
+            ok = send_order_text(flow_text(self.day, build_orderflow(self.rows), [minute]))
         except Exception as e:  # noqa: BLE001
             log(f"minute message {minute} failed: {type(e).__name__}")
             ok = False
@@ -371,37 +371,37 @@ def build_orderflow(rows):
     return out
 
 
-def open_text(day, table):
-    """Total BUY / SELL traded quantity over 09:15+09:16 per underlying (near month = most volume); a missing minute is stated."""
-    out = [f"Order Flow - first 2 min (09:15-09:16) - {day}"]
-    for und in ("BANKNIFTY", "NIFTY"):
-        rows = [r for r in table[1:] if r[0].split("-")[0] == und and r[1] in OPEN_MINUTES]
-        if not rows:
-            out.append(f"\n{und}: DATA MISSING (not 'no trading')")
-            continue
-        vol = {}
-        for r in rows:
-            vol[r[0]] = vol.get(r[0], 0) + r[10]
-        sym = max(vol, key=vol.get)
-        mine = [r for r in rows if r[0] == sym]
-        if {r[1] for r in mine} != set(OPEN_MINUTES):
-            out.append(f"\n{und}: DATA MISSING for {sorted(set(OPEN_MINUTES) - {r[1] for r in mine})} (not 'no trading')")
-            continue
-        out.append(f"\n{und}\nBUY  {sum(r[6] for r in mine)}\nSELL {sum(r[7] for r in mine)}")
-    return "\n".join(out)
+def flow_text(day, table, show):
+    """Comparison layout (owner 2026-12-16): for each underlying, BUY / SELL / DIFF of each minute in `show`, then the
+    running total from 09:15 at the same minutes. A missing minute is stated and its totals are marked incomplete."""
+    def line(label, buy, sell, mark=""):
+        d = buy - sell
+        return f"{label:<5}{buy:>7}{sell:>7}{d:>+8} {'B' if d > 0 else 'S' if d < 0 else '='}{mark}"
 
-
-def minute_text(day, minute, table):
-    """Total BUY / SELL of one minute per underlying; the contract is the one with most volume so far (near month)."""
-    out = [f"Order Flow {minute} - {day}"]
+    out = [f"Order Flow {show[0] if len(show) == 1 else show[0] + '-' + show[-1]} - {day}"]
     for und in ("BANKNIFTY", "NIFTY"):
         vol = {}
         for r in table[1:]:
-            if r[0].split("-")[0] == und:
+            if r[0].split("-")[0] == und and r[1] >= "09:15":
                 vol[r[0]] = vol.get(r[0], 0) + r[10]
-        sym = max(vol, key=vol.get) if vol else None
-        mine = [r for r in table[1:] if r[0] == sym and r[1] == minute]
-        out.append(f"{und}  BUY {mine[0][6]}  SELL {mine[0][7]}" if mine else f"{und}: DATA MISSING (not 'no trading')")
+        sym = max(vol, key=vol.get) if vol else None  # near month = most volume
+        mins = {r[1]: (r[6], r[7]) for r in table[1:] if r[0] == sym}
+        one, total, buy, sell, gap = [], [], 0, 0, False
+        first, last = 9 * 60 + 15, int(show[-1][:2]) * 60 + int(show[-1][3:])
+        for k in range(first, last + 1):
+            m = f"{k // 60:02d}:{k % 60:02d}"
+            if m in mins:
+                buy, sell = buy + mins[m][0], sell + mins[m][1]
+            else:
+                gap = True
+            if m in show:
+                one.append(line(m, *mins[m]) if m in mins else f"{m}  DATA MISSING")
+                total.append(line(m, buy, sell, " *" if gap else ""))
+        block = [und, "1 MIN    BUY   SELL    DIFF"] + one + ["TOTAL from 09:15"] + total
+        if gap:
+            block.append("* incomplete: minute(s) missing")
+        out.append("<pre>" + "\n".join(block) + "</pre>")
+    out.append("B = more buying, S = more selling")
     return "\n".join(out)
 
 
@@ -410,14 +410,14 @@ def send_order_text(text):
     if not bot or not chat or os.environ.get("DRY_RUN") == "1":
         log("ORDER FLOW MESSAGE (not sent): " + text.replace("\n", " | "))
         return os.environ.get("DRY_RUN") == "1"
-    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=10, data={"chat_id": chat, "text": text})
+    r = requests.post(f"https://api.telegram.org/bot{bot}/sendMessage", timeout=10, data={"chat_id": chat, "text": text, "parse_mode": "HTML"})
     ok = bool(r.ok and r.json().get("ok"))
     log(f"order flow message telegram ok={ok} HTTP {r.status_code}")
     return ok
 
 
 def send_open_message(day, table):
-    return send_order_text(open_text(day, table))
+    return send_order_text(flow_text(day, table, list(OPEN_MINUTES)))
 
 
 def write_enc(path, data):
