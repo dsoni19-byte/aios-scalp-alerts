@@ -24,5 +24,5 @@ jobs:
         env:
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
+          ORDERFLOW_CHAT_ID: "-1005868698296"
         run: python orderflow/orderflow_study.py

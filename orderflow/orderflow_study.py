@@ -83,7 +83,7 @@ def message(t, used, skipped):
 
 
 def send(text):
-    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("SCALPING_CHAT_ID", "").strip()
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ORDERFLOW_CHAT_ID", "").strip()
     if not bot or not chat:
         print("RESULT (not sent, no telegram secrets):\n" + text if LOCAL else "telegram secrets missing")
         return False

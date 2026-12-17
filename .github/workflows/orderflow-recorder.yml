@@ -51,7 +51,6 @@ jobs:
           GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
           REPO_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          SCALPING_CHAT_ID: ${{ vars.SCALPING_CHAT_ID }}
           ORDERFLOW_CHAT_ID: "-1005868698296"
           ALGO_CHAT_ID: ${{ vars.ALGO_CHAT_ID }}
           PART: ${{ inputs.part }}

@@ -24,7 +24,7 @@ Desktop: python orderflow_decrypt.py <date>  (needs TOKEN_ENC_KEY in the environ
 
 Env: DHAN_CLIENT_ID, TOKEN_ENC_KEY, state/token.enc (fetched by the workflow), GH_TOKEN (keeper read, to re-fetch
 the token after a renewal), PART (1 or 2), FORCE=1 (ignore clock, testing), MINUTES (with FORCE: record N minutes),
-TELEGRAM_BOT_TOKEN + SCALPING_CHAT_ID (optional, failure alert only), HANDOFF_DISPATCH=1 (part 1 starts part 2).
+TELEGRAM_BOT_TOKEN + ORDERFLOW_CHAT_ID (all messages of this recorder), HANDOFF_DISPATCH=1 (part 1 starts part 2).
 """
 import csv
 import datetime as dt
@@ -32,9 +32,11 @@ import gzip
 import io
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
+import threading
 import time
 from zoneinfo import ZoneInfo
 
@@ -463,6 +465,138 @@ def send_open_message(day, table):
     return send_order_text(flow_text(day, table, list(OPEN_MINUTES)))
 
 
+# On request (owner 2026-12-17): type in the Order Flow channel and the running recorder answers in the usual layout.
+#   5                        last 5 complete minutes today
+#   15:25-15:29              those minutes today
+#   16/12 15:25-15:29        a recorded past day (dd/mm or yyyy-mm-dd)
+# Part 1 listens until LISTEN_HANDOVER, part 2 from then, so only one job reads Telegram.
+LISTEN_HANDOVER = "12:15"
+MAX_MINUTES = 15  # keeps one reply inside Telegram's message size
+
+
+def parse_request(text, today):
+    """(day, count, None) or (day, None, [minutes]); None for anything else, so ordinary messages are ignored."""
+    t = (text or "").strip().lower()
+    m = re.fullmatch(r"(?:of\s*)?(\d{1,2})?", t)
+    if m and t:
+        return today, min(max(int(m.group(1) or 5), 1), MAX_MINUTES), None
+    m = re.fullmatch(r"(?:of\s+)?(?:(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2})\s+)?(\d{1,2}):(\d\d)\s*(?:-|to)\s*(\d{1,2}):(\d\d)", t)
+    if not m:
+        return None
+    day = m.group(1) or today
+    try:
+        if "/" in day:  # dd/mm = the latest such date that is not in the future
+            d, mo = map(int, day.split("/"))
+            date = dt.date(int(today[:4]), mo, d)
+            day = (date if date.isoformat() <= today else date.replace(year=date.year - 1)).isoformat()
+        else:
+            dt.date.fromisoformat(day)
+    except ValueError:
+        return None
+    first, last = int(m.group(2)) * 60 + int(m.group(3)), int(m.group(4)) * 60 + int(m.group(5))
+    first = max(first, 9 * 60 + 15)
+    last = min(last, SESSION[1][0] * 60 + SESSION[1][1], first + MAX_MINUTES - 1)
+    if last < first:
+        return None
+    return day, None, [f"{k // 60:02d}:{k % 60:02d}" for k in range(first, last + 1)]
+
+
+def merge_tables(morning, afternoon):
+    """One day table: morning rows before LISTEN_HANDOVER, afternoon rows from it (they overlap 12:10-12:20)."""
+    num = [[r[0], r[1], *r[2:6], *(int(float(v)) for v in r[6:11]), *r[11:]] for r in morning[1:]]
+    return [afternoon[0]] + [r for r in num if r[1] < LISTEN_HANDOVER] + [r for r in afternoon[1:] if r[1] >= LISTEN_HANDOVER]
+
+
+def saved(day, part, name):
+    """A saved file of one day/part, read and decrypted through the API. None when it does not exist."""
+    out = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github.raw",
+                          f"repos/{os.environ.get('GITHUB_REPOSITORY', 'dsoni19-byte/aios-scalp-alerts')}"
+                          f"/contents/data/orderflow/{day}/part{part}_{name}"],
+                         capture_output=True, timeout=30, env={**os.environ, "GH_TOKEN": os.environ.get("REPO_TOKEN", "")})
+    if out.returncode != 0:
+        return None
+    return fernet().decrypt(out.stdout.strip())
+
+
+def saved_table(day, part):
+    data = saved(day, part, "orderflow_1min.csv.gz.enc")
+    return None if data is None else list(csv.reader(io.StringIO(gzip.decompress(data).decode())))
+
+
+def day_gaps(day):
+    out = []
+    for part in (1, 2):
+        data = saved(day, part, "gaps.json.enc")
+        out += json.loads(data).get("gaps", []) if data else []
+    return out
+
+
+def request_reply(rec, request, at, cache):
+    """Reply text for a parsed request: today from the minutes held, a past day from its saved files."""
+    day, count, show = request
+    if count is not None:  # last `count` COMPLETE minutes
+        end = min(at.hour * 60 + at.minute - 1, SESSION[1][0] * 60 + SESSION[1][1])
+        if end < 9 * 60 + 15:
+            return "Order Flow: no complete minute yet (first one is 09:15)."
+        show = [f"{k // 60:02d}:{k % 60:02d}" for k in range(max(end - count + 1, 9 * 60 + 15), end + 1)]
+    header = ["symbol", "minute_ist"]
+    if day == rec.day:
+        show = [m for m in show if m < at.strftime("%H:%M")]
+        if not show:
+            return "Order Flow: those minutes are not complete yet."
+        table = build_orderflow(list(rec.rows))
+        if rec.part == "2":
+            if not cache.get("morning"):
+                cache["morning"] = saved_table(day, 1)
+            table = merge_tables(cache["morning"] or table[:1], table)
+        lost = rec.gaps + ([[rec.down_since, at.isoformat(), ""]] if rec.down_since else [])
+        if rec.part == "2" and show[0] < LISTEN_HANDOVER:
+            lost = lost + day_gaps(day)
+    else:
+        morning, afternoon = saved_table(day, 1), saved_table(day, 2)
+        if morning is None and afternoon is None:
+            return f"Order Flow: no recording for {day}."
+        table = merge_tables(morning or [header], afternoon or [header])
+        lost = day_gaps(day)
+    text = flow_text(day, table, show)
+    if any(g[0][11:16] <= show[-1] and g[1][11:16] >= show[0] for g in lost):
+        text += "\nWARNING: the feed dropped during these minutes; numbers may be incomplete."
+    return text
+
+
+def poll_requests(rec, state):
+    """One Telegram poll. Only fresh channel posts from the Order Flow channel are answered."""
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ORDERFLOW_CHAT_ID", "").strip()
+    r = requests.get(f"https://api.telegram.org/bot{bot}/getUpdates", timeout=20,
+                     params={"offset": state.get("offset", 0), "timeout": 10, "allowed_updates": '["channel_post"]'})
+    body = r.json()
+    if not body.get("ok"):
+        raise ConnectionError(f"getUpdates HTTP {r.status_code}")
+    for u in body["result"]:
+        state["offset"] = u["update_id"] + 1
+        post = u.get("channel_post") or {}
+        request = parse_request(post.get("text"), rec.day)
+        if request is None or str((post.get("chat") or {}).get("id")) != chat or time.time() - post.get("date", 0) > 90:
+            continue
+        ok = send_order_text(request_reply(rec, request, now(), state))
+        rec.events.append([now().isoformat(timespec="seconds"), f"on-request reply ok={ok}"])
+
+
+def listen(rec, stop):
+    """Background thread: never touches the recording; any failure is logged and retried."""
+    state = {}
+    while not stop.is_set() and now() < rec.end_at:
+        mine = (now().strftime("%H:%M") < LISTEN_HANDOVER) == (rec.part == "1")
+        if not mine:
+            stop.wait(10)
+            continue
+        try:
+            poll_requests(rec, state)
+        except Exception as e:  # noqa: BLE001 - never print the URL, it carries the bot token
+            log(f"request listener: {type(e).__name__}")
+            stop.wait(5)
+
+
 def write_enc(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     open(path, "wb").write(fernet().encrypt(data))
@@ -475,7 +609,7 @@ def csv_gz(rows):
 
 
 def alert(text):
-    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("SCALPING_CHAT_ID", "").strip()
+    bot, chat = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("ORDERFLOW_CHAT_ID", "").strip()  # never scalping (owner 2026-12-17)
     if not bot or not chat or os.environ.get("DRY_RUN") == "1":
         log("ALERT (not sent): " + text)
         return os.environ.get("DRY_RUN") == "1"  # a dry run is not a failed send; missing secrets are
@@ -575,7 +709,11 @@ def main():
     os.makedirs("work", exist_ok=True)
     raw_path = os.path.join("work", f"{today}_{stamp}_ticks.csv.gz")
     rec = Recorder(instruments, part, end_at, raw_path)
+    stop = threading.Event()
+    if not force and os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("ORDERFLOW_CHAT_ID"):
+        threading.Thread(target=listen, args=(rec, stop), daemon=True).start()
     rec.run()
+    stop.set()
 
     folder = os.path.join(OUT_ROOT, today)
     of = build_orderflow(rec.rows)

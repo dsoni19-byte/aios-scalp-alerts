@@ -2,26 +2,34 @@
 Reads the ENCRYPTED recorder tables in memory (TOKEN_ENC_KEY), writes nothing to disk, public log shows counts only.
 Env: DAYS=2026-12-08,2026-12-09  TOKEN_ENC_KEY  TELEGRAM_BOT_TOKEN  ORDERFLOW_CHAT_ID ; LOCAL=1 reads plain data/orderflow/<day>/ ; DRY=1 prints, sends nothing.
 Buy/sell = recorder approximation (quote + tick rule on feed snapshots), not exchange data."""
-import gzip, io, os, sys
+import csv, gzip, io, os, sys
 import pandas as pd
 import requests
-from orderflow_recorder import flow_text
+from orderflow_recorder import flow_text, merge_tables
 
 MINUTES = ("09:15", "09:16")
 LOCAL, DRY = os.environ.get("LOCAL") == "1", os.environ.get("DRY") == "1"
 
 
 def load(day):
-    parts = []
-    if LOCAL:
-        fn = f"data/orderflow/{day}/part1_orderflow_1min.csv"
-        return pd.read_csv(fn) if os.path.exists(fn) else None
-    from cryptography.fernet import Fernet
-    f = Fernet(os.environ["TOKEN_ENC_KEY"].strip().encode())
-    fn = f"data/orderflow/{day}/part1_orderflow_1min.csv.gz.enc"
-    if os.path.exists(fn):
-        return pd.read_csv(io.BytesIO(gzip.decompress(f.decrypt(open(fn, "rb").read()))))
-    return None
+    """Morning table, with the afternoon part merged in when it exists."""
+    def read(part):
+        fn = f"data/orderflow/{day}/part{part}_orderflow_1min.csv" + ("" if LOCAL else ".gz.enc")
+        if not os.path.exists(fn):
+            return None
+        if LOCAL:
+            return open(fn, encoding="utf-8").read()
+        from cryptography.fernet import Fernet
+        f = Fernet(os.environ["TOKEN_ENC_KEY"].strip().encode())
+        return gzip.decompress(f.decrypt(open(fn, "rb").read())).decode()
+
+    morning, afternoon = (read(1), read(2))
+    if morning is None:
+        return None
+    table = list(csv.reader(io.StringIO(morning)))
+    if afternoon is not None:
+        table = merge_tables(table, list(csv.reader(io.StringIO(afternoon))))
+    return pd.DataFrame(table[1:], columns=table[0])
 
 
 def message(day, df):
