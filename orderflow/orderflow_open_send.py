@@ -39,7 +39,7 @@ def message(day, df):
     cols = ["symbol", "minute_ist", "open", "high", "low", "close", "buy_vol", "sell_vol", "unclassified_vol", "delta", "total_vol"]
     rows = [[r[0], r[1], r[2], r[3], r[4], r[5], int(r[6]), int(r[7]), int(r[8]), int(r[9]), int(r[10])]
             for r in df[cols].drop_duplicates(["symbol", "minute_ist"]).itertuples(index=False)]
-    return flow_text(day, [cols] + rows, mins)
+    return flow_text(day, [cols] + rows, mins, asked=True)
 
 
 def main():

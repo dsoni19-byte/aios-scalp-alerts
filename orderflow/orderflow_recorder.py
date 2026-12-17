@@ -405,9 +405,10 @@ def build_orderflow(rows):
     return out
 
 
-def flow_text(day, table, show):
+def flow_text(day, table, show, asked=False):
     """Comparison layout (owner 2026-12-16): for each underlying, BUY / SELL / DIFF of each minute in `show`, then the
-    running total from 09:15 at the same minutes. A missing minute is stated and its totals are marked incomplete."""
+    running total from 09:15 at the same minutes. A missing minute is stated and its totals are marked incomplete.
+    asked=True (on request, owner 2026-12-17): only the minutes asked for and their total, nothing from 09:15."""
     def line(label, buy, sell, mark=""):
         d = buy - sell
         return f"{label:<5}{buy:>7}{sell:>7}{d:>+8} {'B' if d > 0 else 'S' if d < 0 else '='}{mark}"
@@ -435,7 +436,9 @@ def flow_text(day, table, show):
             got = [mins[m] for m in show if m in mins]
             one.append(line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else ""))
             gap = gap or len(got) < len(show)
-        block = [und, "1 MIN    BUY   SELL    DIFF"] + one + ["TOTAL from 09:15"] + total
+        if asked:
+            gap = any(m not in mins for m in show)
+        block = [und, "1 MIN    BUY   SELL    DIFF"] + one + ([] if asked else ["TOTAL from 09:15"] + total)
         if gap:
             block.append("* incomplete: minute(s) missing")
         out.append("<pre>" + "\n".join(block) + "</pre>")
@@ -562,7 +565,7 @@ def request_reply(rec, request, at, cache):
             return f"Order Flow: no recording for {day}."
         table = merge_tables(morning or [header], afternoon or [header])
         lost = day_gaps(day)
-    text = flow_text(day, table, show)
+    text = flow_text(day, table, show, asked=True)
     if any(g[0][11:16] <= show[-1] and g[1][11:16] >= show[0] for g in lost):
         text += "\nWARNING: the feed dropped during these minutes; numbers may be incomplete."
     return text
