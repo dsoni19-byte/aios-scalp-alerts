@@ -484,7 +484,8 @@ MAX_MINUTES = 15  # keeps one reply inside Telegram's message size
 
 def parse_request(text, today):
     """(day, count, None) or (day, None, [minutes]); None for anything else, so ordinary messages are ignored."""
-    t = (text or "").strip().lower()
+    t = (text or "").strip().lower().replace("\U0001f51f", "10")  # Telegram turns some "10" into a keycap picture
+    t = re.sub(r"(\d{1,2}/\d{1,2})\s*[.,]", r"\1 ", t).rstrip(". ")  # owner types "15/12. 10:00 10:15"
     m = re.fullmatch(r"(?:of\s*)?(\d{1,2})?", t)
     if m and t:
         return today, min(max(int(m.group(1) or 5), 1), MAX_MINUTES), None
@@ -493,7 +494,7 @@ def parse_request(text, today):
         end = int(short.group(3)) * 60 + int(short.group(4)) - 1
         first = end - min(max(int(short.group(2)), 1), MAX_MINUTES) + 1
         t = f"{short.group(1) or ''} {first // 60}:{first % 60:02d}-{end // 60}:{end % 60:02d}".strip()
-    m = re.fullmatch(r"(?:of\s+)?(?:(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2})\s+)?(\d{1,2}):(\d\d)\s*(?:-|to)\s*(\d{1,2}):(\d\d)", t)
+    m = re.fullmatch(r"(?:of\s+)?(?:(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2})\s+)?(\d{1,2}):(\d\d)(?:\s*(?:-|to)\s*|\s+)(\d{1,2}):(\d\d)", t)
     if not m:
         return None
     day = m.group(1) or today
