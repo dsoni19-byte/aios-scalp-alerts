@@ -431,6 +431,10 @@ def flow_text(day, table, show):
             if m in show:
                 one.append(line(m, *mins[m]) if m in mins else f"{m}  DATA MISSING")
                 total.append(line(m, buy, sell, " *" if gap else ""))
+        if len(show) > 1:  # sum of the minutes shown (owner 2026-12-17)
+            got = [mins[m] for m in show if m in mins]
+            one.append(line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else ""))
+            gap = gap or len(got) < len(show)
         block = [und, "1 MIN    BUY   SELL    DIFF"] + one + ["TOTAL from 09:15"] + total
         if gap:
             block.append("* incomplete: minute(s) missing")
