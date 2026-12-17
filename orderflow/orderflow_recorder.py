@@ -475,6 +475,7 @@ def send_open_message(day, table):
 # On request (owner 2026-12-17): type in the Order Flow channel and the running recorder answers in the usual layout.
 #   5                        last 5 complete minutes today
 #   15:25-15:29              those minutes today
+#   15 10:00                 the 15 minutes up to 10:00 today (09:45-09:59)
 #   16/12 15:25-15:29        a recorded past day (dd/mm or yyyy-mm-dd)
 # Part 1 listens until LISTEN_HANDOVER, part 2 from then, so only one job reads Telegram.
 LISTEN_HANDOVER = "12:15"
@@ -487,6 +488,11 @@ def parse_request(text, today):
     m = re.fullmatch(r"(?:of\s*)?(\d{1,2})?", t)
     if m and t:
         return today, min(max(int(m.group(1) or 5), 1), MAX_MINUTES), None
+    short = re.fullmatch(r"(?:of\s+)?(?:(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2})\s+)?(\d{1,2})\s+(\d{1,2}):(\d\d)", t)
+    if short:  # "15 10:00" = the 15 minutes up to 10:00, i.e. 09:45-09:59 (owner 2026-12-17)
+        end = int(short.group(3)) * 60 + int(short.group(4)) - 1
+        first = end - min(max(int(short.group(2)), 1), MAX_MINUTES) + 1
+        t = f"{short.group(1) or ''} {first // 60}:{first % 60:02d}-{end // 60}:{end % 60:02d}".strip()
     m = re.fullmatch(r"(?:of\s+)?(?:(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2})\s+)?(\d{1,2}):(\d\d)\s*(?:-|to)\s*(\d{1,2}):(\d\d)", t)
     if not m:
         return None
