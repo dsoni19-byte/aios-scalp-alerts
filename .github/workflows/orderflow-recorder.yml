@@ -68,6 +68,13 @@ jobs:
           if git diff --cached --quiet; then echo "nothing to commit"; exit 0; fi
           git commit -m "orderflow: $(TZ=Asia/Kolkata date +%Y-%m-%d) part ${{ inputs.part }}"
           for i in 1 2 3 4 5; do git pull --rebase --autostash && git push && break || sleep 7; done
+      - name: send the full-day file to the Order Flow channel (after the close)
+        if: always() && inputs.part == '2' && inputs.force != '1'
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ORDERFLOW_CHAT_ID: "-1005868698296"
+        run: python orderflow/orderflow_day_file.py
       - name: fail the run if recording failed
         if: steps.rec.outcome == 'failure'
         run: exit 1

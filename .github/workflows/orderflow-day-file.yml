@@ -1,0 +1,32 @@
+name: orderflow-day-file
+
+# Sends one recorded day as a PDF to the private Order Flow channel (the recorder does this itself after the close;
+# this is for resending or for a past day). Public log shows counts and status only.
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: "yyyy-mm-dd (empty = today)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: send
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ORDERFLOW_CHAT_ID: "-1005868698296"
+          DAY: ${{ inputs.day }}
+        run: python orderflow/orderflow_day_file.py
