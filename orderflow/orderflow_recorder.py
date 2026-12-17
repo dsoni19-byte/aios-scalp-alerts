@@ -516,8 +516,10 @@ def parse_request(text, today):
 
 def merge_tables(morning, afternoon):
     """One day table: morning rows before LISTEN_HANDOVER, afternoon rows from it (they overlap 12:10-12:20)."""
-    num = [[r[0], r[1], *r[2:6], *(int(float(v)) for v in r[6:11]), *r[11:]] for r in morning[1:]]
-    return [afternoon[0]] + [r for r in num if r[1] < LISTEN_HANDOVER] + [r for r in afternoon[1:] if r[1] >= LISTEN_HANDOVER]
+    def num(table):  # saved files give text; the layout adds numbers (past-day requests failed on this, 2026-12-17)
+        return [[r[0], r[1], *r[2:6], *(int(float(v)) for v in r[6:11]), *r[11:]] for r in table[1:]]
+
+    return [afternoon[0]] + [r for r in num(morning) if r[1] < LISTEN_HANDOVER] + [r for r in num(afternoon) if r[1] >= LISTEN_HANDOVER]
 
 
 def saved(day, part, name):

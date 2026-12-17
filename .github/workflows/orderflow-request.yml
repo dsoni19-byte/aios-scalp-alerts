@@ -1,0 +1,31 @@
+name: orderflow-request
+
+# One short job per message typed outside recording hours (started by the owner's Cloudflare service).
+# The request text goes through an environment variable only, never into a shell command. Public log: status only.
+on:
+  workflow_dispatch:
+    inputs:
+      request:
+        description: "what was typed, e.g. 15 10:00"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography websocket-client
+      - name: reply
+        env:
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ORDERFLOW_CHAT_ID: "-1005868698296"
+          REQUEST: ${{ inputs.request }}
+        run: python orderflow/orderflow_request.py
