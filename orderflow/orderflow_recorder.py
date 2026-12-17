@@ -411,7 +411,8 @@ def flow_text(day, table, show, asked=False):
     asked=True (on request, owner 2026-12-17): the minutes asked for, then their total line and a line from 09:15."""
     def line(label, buy, sell, mark=""):
         d = buy - sell
-        return f"{label:<5}{buy:>7}{sell:>7}{d:>+8} {'B' if d > 0 else 'S' if d < 0 else '='}{mark}"
+        pct = round(100 * abs(d) / (buy + sell)) if buy + sell else 0  # DIFF as % of buy+sell (owner 2026-12-17)
+        return f"{label:<5}{buy:>7}{sell:>7}{d:>+8} {'B' if d > 0 else 'S' if d < 0 else '='}{pct:>4}%{mark}"
 
     out = [f"Order Flow {show[0] if len(show) == 1 else show[0] + '-' + show[-1]} - {day}"]
     for und in ("BANKNIFTY", "NIFTY"):
@@ -432,7 +433,7 @@ def flow_text(day, table, show, asked=False):
             if m in show:
                 one.append(line(m, *mins[m]) if m in mins else f"{m}  DATA MISSING")
                 total.append(line(m, buy, sell, " *" if gap else ""))
-        head = [und, "1 MIN    BUY   SELL    DIFF"]
+        head = [und, "1 MIN    BUY   SELL    DIFF      %"]
         if asked:  # total of the minutes asked for, then 09:15 to the last of them (owner 2026-12-17)
             got = [mins[m] for m in show if m in mins]
             sums = line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else "")
