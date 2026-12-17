@@ -408,7 +408,7 @@ def build_orderflow(rows):
 def flow_text(day, table, show, asked=False):
     """Comparison layout (owner 2026-12-16): for each underlying, BUY / SELL / DIFF of each minute in `show`, then the
     running total from 09:15 at the same minutes. A missing minute is stated and its totals are marked incomplete.
-    asked=True (on request, owner 2026-12-17): only the minutes asked for and their total, nothing from 09:15."""
+    asked=True (on request, owner 2026-12-17): the minutes asked for, then their total line and a line from 09:15."""
     def line(label, buy, sell, mark=""):
         d = buy - sell
         return f"{label:<5}{buy:>7}{sell:>7}{d:>+8} {'B' if d > 0 else 'S' if d < 0 else '='}{mark}"
@@ -432,13 +432,13 @@ def flow_text(day, table, show, asked=False):
             if m in show:
                 one.append(line(m, *mins[m]) if m in mins else f"{m}  DATA MISSING")
                 total.append(line(m, buy, sell, " *" if gap else ""))
-        if len(show) > 1:  # sum of the minutes shown (owner 2026-12-17)
+        head = [und, "1 MIN    BUY   SELL    DIFF"]
+        if asked:  # total of the minutes asked for, then 09:15 to the last of them (owner 2026-12-17)
             got = [mins[m] for m in show if m in mins]
-            one.append(line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else ""))
-            gap = gap or len(got) < len(show)
-        if asked:
-            gap = any(m not in mins for m in show)
-        block = [und, "1 MIN    BUY   SELL    DIFF"] + one + ([] if asked else ["TOTAL from 09:15"] + total)
+            sums = line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else "")
+            block = head + one + [sums, line("9:15+", buy, sell, " *" if gap else "")]
+        else:
+            block = head + one + ["TOTAL from 09:15"] + total
         if gap:
             block.append("* incomplete: minute(s) missing")
         out.append("<pre>" + "\n".join(block) + "</pre>")
