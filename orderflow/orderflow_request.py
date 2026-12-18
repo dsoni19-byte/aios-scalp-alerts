@@ -42,7 +42,27 @@ def reply(text, now):
     return r.request_reply(types.SimpleNamespace(day=""), (day, count, show), end_of_day, {})
 
 
+def full_day_file(text, now):
+    """True when the message asked for a full-day PDF (and it has been sent, or the missing recording announced)."""
+    today = now.strftime("%Y-%m-%d")
+    day = r.parse_file_request(text, today)
+    if day is None:
+        return False
+    if day == today and not glob.glob(f"data/orderflow/{today}/part*_orderflow_1min.csv*"):
+        day = latest_day() or today  # weekend, holiday or before the open
+    if not glob.glob(f"data/orderflow/{day}/part*_orderflow_1min.csv*"):
+        r.send_order_text(f"Order Flow: no recording for {day}.")
+        return True
+    os.environ["DAY"] = day
+    import orderflow_day_file
+    if orderflow_day_file.main() != 0:
+        raise SystemExit(1)
+    return True
+
+
 def main():
+    if full_day_file(os.environ.get("REQUEST", ""), r.now()):
+        return 0
     text = reply(os.environ.get("REQUEST", ""), r.now())
     if text is None:
         print("not a request: nothing sent")

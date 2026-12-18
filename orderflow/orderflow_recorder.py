@@ -483,6 +483,22 @@ LISTEN_HANDOVER = "12:15"
 MAX_MINUTES = 15  # keeps one reply inside Telegram's message size
 
 
+def parse_file_request(text, today):
+    """'file', 'file 10/12' or 'file 2026-12-10' -> the day (yyyy-mm-dd) whose full-day PDF is wanted; None otherwise."""
+    m = re.fullmatch(r"file(?:\s+(\d{4}-\d\d-\d\d|\d{1,2}/\d{1,2}))?\s*[.]?", (text or "").strip().lower())
+    if not m:
+        return None
+    day = m.group(1) or today
+    try:
+        if "/" in day:  # dd/mm = the latest such date that is not in the future
+            d, mo = map(int, day.split("/"))
+            date = dt.date(int(today[:4]), mo, d)
+            return (date if date.isoformat() <= today else date.replace(year=date.year - 1)).isoformat()
+        return dt.date.fromisoformat(day).isoformat()
+    except ValueError:
+        return None
+
+
 def parse_request(text, today):
     """(day, count, None) or (day, None, [minutes]); None for anything else, so ordinary messages are ignored."""
     t = (text or "").strip().lower().replace("\U0001f51f", "10")  # Telegram turns some "10" into a keycap picture
@@ -592,8 +608,20 @@ def poll_requests(rec, state):
     for u in body["result"]:
         state["offset"] = u["update_id"] + 1
         post = u.get("channel_post") or {}
+        if str((post.get("chat") or {}).get("id")) != chat or time.time() - post.get("date", 0) > 90:
+            continue
+        file_day = parse_file_request(post.get("text"), rec.day)
+        if file_day:  # full-day PDF: today's is made after the close; a past day is sent by its own short job
+            if file_day == rec.day:
+                ok = send_order_text("Order Flow: today's full file is sent automatically after the close (about 15:50).")
+            else:
+                run = subprocess.run(["gh", "workflow", "run", "orderflow-day-file.yml", "-f", f"day={file_day}"], capture_output=True,
+                                     text=True, env={**os.environ, "GH_TOKEN": os.environ.get("REPO_TOKEN", "")})
+                ok = run.returncode == 0 and send_order_text(f"Order Flow: sending the full file for {file_day}, about a minute.")
+            rec.events.append([now().isoformat(timespec="seconds"), f"on-request file {file_day} ok={ok}"])
+            continue
         request = parse_request(post.get("text"), rec.day)
-        if request is None or str((post.get("chat") or {}).get("id")) != chat or time.time() - post.get("date", 0) > 90:
+        if request is None:
             continue
         ok = send_order_text(request_reply(rec, request, now(), state))
         rec.events.append([now().isoformat(timespec="seconds"), f"on-request reply ok={ok}"])
