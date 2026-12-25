@@ -181,9 +181,10 @@ class Agent:
                 return listing("Next 7 days", between(db, today.isoformat(), (today + timedelta(days=7)).isoformat()), True), []
             if low in ("all", "list", "cases", "all cases", "upcoming"):
                 return listing("All active cases", active(db), True), []
-            if low in ("past", "overdue", "pending"):
+            if low in ("past", "overdue", "pending") or (re.search(r"\bupdate\b|\bnext dates?\b|\bnew dates?\b", low) and not day and not words_of(message)):
                 past = [c for c in active(db) if c["next_date"] < today.isoformat()]
-                return listing("Date has passed, new date needed", past, True), []
+                return (listing("Date has passed, new date needed", past, True)
+                        + "\n\nTo enter a date, send part of the party name and the new date, like: Sharma 12 Feb"), []
             closing = re.match(r"(?i)\s*(?:close|closed|dispose|disposed|decided)\s+(.+)", message)
             if closing:
                 return self.pick(search(db, closing[1]), "Mark this case closed?", {"do": "close"}, "Yes, close it")
