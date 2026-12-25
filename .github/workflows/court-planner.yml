@@ -1,0 +1,33 @@
+name: court-planner
+
+# Sends the owner's daily court list and answers messages in a private Telegram channel.
+# No case data is stored in this repository or printed here: the diary is a file pinned in that channel.
+# No pull-request or push trigger: nobody else can start a run.
+
+on:
+  schedule:
+    - cron: "7,37 1-16 * * *"   # every half hour, 06:37 to 22:07 IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: court-planner
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: court
+      - name: run
+        env:
+          TZ: Asia/Kolkata
+          COURT_CHAT_ID: ${{ secrets.COURT_CHAT_ID }}
+          COURT_BOT_TOKEN: ${{ secrets.COURT_BOT_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+        run: python3 court/court_planner.py
