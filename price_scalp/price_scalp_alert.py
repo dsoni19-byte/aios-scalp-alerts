@@ -30,7 +30,8 @@ DRY = os.environ.get("DRY_RUN", "").lower() in ("1", "true")
 AS_OF = [d.strip() for d in os.environ.get("AS_OF", "").split(",") if d.strip()]
 GAP = -0.002
 OPEN_MIN, ENTRY_MIN, LATEST_START, EXIT_MIN = 555, 556, 560, 870      # 09:15, 09:16, 09:20, 14:30
-HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25"}                 # add the next year's list in December
+HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25",
+            "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29"}                 # add the next year's list in December
 FOOT = "PRACTICE ONLY - not proven on older data. No order is placed."
 
 

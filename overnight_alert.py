@@ -34,7 +34,8 @@ DECIDE = "15:20"   # owner 2026-11-26 (was 15:25)
 STRONG = 0.35   # % up from today's open
 QUIET = 0.10    # the last-30-minute rise must be below this
 # Exchange-published weekday trading holidays (main project config/exchange_published_holidays.yaml). Add the next year's list in December.
-HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25"}
+HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25",
+            "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29"}
 
 
 def next_trading_day(day):

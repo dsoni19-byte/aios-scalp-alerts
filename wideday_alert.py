@@ -36,7 +36,8 @@ AS_OF = os.environ.get("AS_OF", "").strip()
 T0, T1 = "10:30", "11:00"
 TGT, STOP = 0.002, 0.004
 # Exchange-published weekday trading holidays (main project config/exchange_published_holidays.yaml). Add the next year's list in December.
-HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25"}
+HOLIDAYS = {"2026-11-10", "2026-11-24", "2026-12-25",
+            "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29"}
 # name, id, WIDE %, RISE %, FIN %, strike step, past text
 INDEXES = [("Bank Nifty", "25", 1.41, 0.073, 0.33, 100, "146 past trades, 75% won, +19 pts each (stronger version: 73 trades, 84% won, +43)"),
            ("Nifty", "13", 0.976, 0.049, 0.273, 50, "37 past trades, 76% won, +21 pts each"),

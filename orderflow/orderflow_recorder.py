@@ -49,7 +49,8 @@ FEED_URL = "wss://api-feed.dhan.co/?version=2&token={tok}&clientId={cid}&authTyp
 SEG_NAME = {"NSE": "NSE_FNO", "BSE": "BSE_FNO"}
 SEG_CODE = {2: "NSE_FNO", 8: "BSE_FNO"}  # Dhan annexure exchange-segment codes
 UNDERLYINGS = (("BANKNIFTY", "NSE"), ("NIFTY", "NSE"), ("SENSEX", "BSE"))
-HOLIDAYS = {"2026-12-25"}  # NSE 2026 list remainder; add the 2027 list in December (same as the other cloud alerts)
+HOLIDAYS = {"2026-12-25",
+            "2027-01-26", "2027-03-10", "2027-03-22", "2027-03-26", "2027-04-14", "2027-04-15", "2027-04-19", "2027-05-17", "2027-06-16", "2027-10-29"}  # NSE 2026 list remainder; add the 2027 list in December (same as the other cloud alerts)
 # part 1 records 09:08 -> 12:20, part 2 12:10 -> 15:47 (10-minute overlap so the hand-over leaves no hole)
 # end moved 15:32 -> 15:42 on 2026-12-03 (owner yes): Dhan futures candles that day show volume 15:30-15:39
 # end moved 15:42 -> 15:47 on 2026-12-07: index derivatives trade to 15:45 from that day (CAS change, broker notices)
@@ -109,8 +110,16 @@ def dhan_token():
 
 def resolve_futures(today):
     """Near-month and next-month index futures from the Dhan scrip master (fails loudly if not found)."""
-    r = requests.get(SCRIP_URL, timeout=120)
-    r.raise_for_status()
+    for k in range(5):  # INC-20261225-118: one dropped connection here lost the whole recording
+        try:
+            r = requests.get(SCRIP_URL, timeout=60)
+            r.raise_for_status()
+            break
+        except requests.RequestException as e:
+            log(f"scrip master try {k + 1} failed: {type(e).__name__}")
+            if k == 4:
+                raise
+            time.sleep(5 * (k + 1))
     rows = csv.DictReader(io.StringIO(r.content.decode("utf-8", "replace")))
     cands = {}
     for row in rows:
