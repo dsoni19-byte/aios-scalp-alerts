@@ -1,0 +1,106 @@
+"""Finds new hearing dates by itself, for every court and DRT case, and saves them in the diary.
+
+Uses only the official eCourtsIndia API and only the free credit: it stops for good at LIMIT rupees or when the
+service says the credit is finished. A case is looked up only after its hearing date has passed.
+Each lookup takes two runs: one asks the service to fetch fresh court data, a later one reads the answer.
+Nothing here may stop the planner, and nothing is printed: the messages go to the owner's private channel.
+"""
+from datetime import datetime, timedelta
+
+import agent
+import app
+import date_test as dt
+
+LIMIT = 150.0  # rupees of the Rs 200 free credit; the rest was used by the earlier tests
+READY = timedelta(minutes=10)  # their fresh court data can take this long
+GAPS = (1, 2, 4)  # days to wait after a look that found no new date; then the owner is asked
+SKIP = ("MSME Council",)  # not online
+
+
+def due(state, now):
+    """(case, its note) for every case whose date has passed and whose next step is due."""
+    today, notes = now.date().isoformat(), state.setdefault("cases", {})
+    with app.Db() as db:
+        cases = [dict(c) for c in agent.active(db)]
+    for case in cases:
+        if not case["next_date"] or case["next_date"] >= today or case["court_type"] in SKIP:
+            continue
+        note = notes.get(str(case["id"]))
+        if not note or note["for"] != case["next_date"]:
+            note = notes[str(case["id"])] = {"for": case["next_date"], "tries": 0, "after": "", "asked": False,
+                                             "offered": (note or {}).get("offered", "")}
+        if not note.get("done") and note["after"] <= now.isoformat():
+            yield case, note
+
+
+def find(court, case):
+    """The case's CNR number, searched by name once and then kept in the diary. '' when it is not certain."""
+    if case["cnr"]:
+        return case["cnr"].strip().upper()
+    row, _ = dt.choose(case, dt.candidates(court, case))
+    if not row or not row.get("cnr"):
+        return ""
+    with app.Db() as db:
+        app.update_case(db, case["id"], {"cnr": row["cnr"].strip().upper()})
+    return row["cnr"].strip().upper()
+
+
+def give_up(case, note, why):
+    note["done"] = True
+    return f"{why}\n{app.label(case)}\nIts date was {agent.show(case['next_date'])}. Please send me the new date.", []
+
+
+def step(court, diary, case, note, now):
+    """One step for one case. Returns a message for the owner, or None."""
+    cnr = find(court, case)
+    if not cnr:
+        return give_up(case, note, "I cannot find this case online with certainty.")
+    if not note["asked"]:
+        court.call(f"case/{cnr}/refresh", dt.REFRESH, post=True)
+        note.update(asked=True, after=(now + READY).isoformat())
+        return None
+    data = court.call(f"case/{cnr}", dt.DETAIL).get("courtCaseData") or {}
+    new, today = dt.day(data.get("nextHearingDate")), now.date()
+    if "DISPOS" in str(data.get("caseStatus")).upper():
+        return give_up(case, note, "The court record shows this case as decided. I did not close it.")
+    if new > today.isoformat() and new != note["offered"]:  # a date the owner has undone is not saved again
+        note["offered"] = new
+        before = diary.snapshot(case["id"])
+        text = diary.carry_out({"do": "date", "case_id": case["id"], "next_date": new, "stage": ""}, today)
+        return "New date found by itself\n" + text, [diary.ask({"do": "undo", **before}, "Undo")]
+    note["tries"] += 1
+    if note["tries"] > len(GAPS):
+        return give_up(case, note, "The court website still shows no new date for this case.")
+    note.update(asked=False, after=(now + timedelta(days=GAPS[note["tries"] - 1])).isoformat())
+    return None
+
+
+def run(diary, whole, key, now, keep, send):
+    """Do every step that is due. keep() stores the diary and is always called before a message goes out."""
+    state = whole.setdefault("auto", {})
+    if state.get("off"):
+        return
+    dt.LIMIT = LIMIT
+    court = dt.Court(key)
+    court.spent = state.get("spent", 0.0)
+    for case, note in list(due(state, now)):
+        message = None
+        try:
+            message = step(court, diary, case, note, now)
+        except dt.Fault:
+            note["faults"] = note.get("faults", 0) + 1
+            note["after"] = (now + timedelta(hours=6)).isoformat()
+            if note["faults"] >= 4:
+                message = give_up(case, note, "The date service gave no answer for this case, four times.")
+        except app.UserError as problem:
+            message = give_up(case, note, str(problem))
+        except dt.cp.Stop as problem:
+            state["off"] = str(problem)
+            message = (f"Automatic dates have stopped: {problem}. Nothing is owed.\n"
+                       "Please send me new dates yourself from now on.", [])
+        state["spent"] = round(court.spent, 2)
+        keep()
+        if message:
+            send(*message)
+        if state.get("off"):
+            return

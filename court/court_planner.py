@@ -5,6 +5,7 @@ answers new messages, and puts the changed file back. Output is only success or 
 
 COURT_CHAT_ID       the private channel
 COURT_BOT_TOKEN     the planner's own bot: sends and reads
+ECOURTS_KEY         optional: new hearing dates are then looked up automatically (auto_dates.py)
 TELEGRAM_BOT_TOKEN  used when there is no own bot: sends only, because other programs read that bot's messages
 """
 import json
@@ -157,6 +158,14 @@ def listen(telegram, diary, state, chat):
                 agent.send_with(telegram.call, chat, *result)
 
 
+def look_up(telegram, diary, state, chat):
+    key = os.environ.get("ECOURTS_KEY", "").strip()
+    if key:
+        import auto_dates
+        auto_dates.run(diary, state, key, datetime.now(INDIA).replace(tzinfo=None), lambda: save(telegram, state),
+                       lambda *message: agent.send_with(telegram.call, chat, *message))
+
+
 def main():
     chat = int(os.environ["COURT_CHAT_ID"])
     own = os.environ.get("COURT_BOT_TOKEN", "").strip()
@@ -170,6 +179,7 @@ def main():
         save(telegram, state)
     if own:
         listen(telegram, diary, state, chat)
+        look_up(telegram, diary, state, chat)
     print("finished; list sent" if due else "finished; no list due")
 
 

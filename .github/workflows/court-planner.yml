@@ -29,5 +29,6 @@ jobs:
           TZ: Asia/Kolkata
           COURT_CHAT_ID: ${{ secrets.COURT_CHAT_ID }}
           COURT_BOT_TOKEN: ${{ secrets.COURT_BOT_TOKEN }}
+          ECOURTS_KEY: ${{ secrets.ECOURTS_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
         run: python3 court/court_planner.py
