@@ -1,0 +1,29 @@
+name: court-date-test
+
+# One-time check, started by hand only. The result goes to a private Telegram channel; nothing private is printed here.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: court-date-test
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: court
+      - name: run
+        env:
+          TZ: Asia/Kolkata
+          COURT_CHAT_ID: ${{ secrets.COURT_CHAT_ID }}
+          COURT_BOT_TOKEN: ${{ secrets.COURT_BOT_TOKEN }}
+          ECOURTS_KEY: ${{ secrets.ECOURTS_KEY }}
+        run: python3 court/date_test.py
