@@ -200,6 +200,18 @@ class Watch:
 
 
 # ---- live parts: option price, Telegram, hand-over
+WHY = []  # reasons of the last refused Dhan requests (status and error code only, never the token)
+
+
+def reason(r):
+    try:
+        j = r.json()
+        d = j.get("data")
+        return f"HTTP {r.status_code} {j.get('errorCode') or ''} {','.join(map(str, d)) if isinstance(d, dict) and len(d) < 5 else ''}".strip()
+    except (ValueError, AttributeError):
+        return f"HTTP {r.status_code}"
+
+
 def dhan(path, body, token, tries=3):
     for k in range(tries):
         try:
@@ -208,8 +220,10 @@ def dhan(path, body, token, tries=3):
                               headers={"access-token": tok, "client-id": cid, "Content-Type": "application/json", "Accept": "application/json"})
             if r.ok and r.json().get("data"):
                 return r.json()["data"]
-        except (requests.RequestException, ValueError, OSError):
-            pass
+            WHY.append(reason(r))
+        except (requests.RequestException, ValueError, OSError) as e:
+            WHY.append(type(e).__name__)
+        print(f"dhan {path} refused: {WHY[-1]}", flush=True)
         time.sleep(3.1)  # Dhan allows one option-chain request in 3 seconds
     return None
 
@@ -320,6 +334,9 @@ def self_test():
             ok = ok and bool(q)
             lines.append(f"{name} ATM {kind}: " + (f"{q['strike']:.0f}, last price {q['price']:,.1f}, expiry {q['expiry']}" if q else "price NOT available"))
             time.sleep(3.2)
+    if not ok:  # readable without signing in; nothing goes to the public channel
+        print("::error::option price failed: " + " | ".join(sorted(set(WHY))))
+        raise SystemExit(1)
     sent = sender(R.log, lambda text: None)("\n".join(lines))
     print("prices ok:", ok, "| message sent:", sent)
     raise SystemExit(0 if ok and sent else 1)
