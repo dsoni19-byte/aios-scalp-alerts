@@ -1,6 +1,6 @@
 name: delta-test
 
-# Runs when started by hand or when this file itself changes: checks the ATM option prices and, if they load, sends one test message to the "delta" channel with the present ATM option prices.
+# Runs when started by hand or when this file itself changes: checks the ATM option prices and, if they load, sends one test message to the private "delta" channel with the present ATM option prices.
 # The daily delta alerts themselves run inside orderflow-recorder. Never places orders.
 on:
   workflow_dispatch:

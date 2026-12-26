@@ -335,7 +335,10 @@ def self_test():
             lines.append(f"{name} ATM {kind}: " + (f"{q['strike']:.0f}, last price {q['price']:,.1f}, expiry {q['expiry']}" if q else "price NOT available"))
             time.sleep(3.2)
     if not ok:  # readable without signing in; nothing goes to the public channel
-        print("::error::option price failed: " + " | ".join(sorted(set(WHY))))
+        chain = " | ".join(sorted(set(WHY)))
+        WHY.clear()
+        other = dhan("/marketfeed/ltp", {"IDX_I": list(INDEX.values())}, lambda again: R.dhan_token(), tries=2)  # is only the option chain down?
+        print(f"::error::option price failed: {chain}; index price service: {'works' if other else ' | '.join(WHY)}")
         raise SystemExit(1)
     sent = sender(R.log, lambda text: None)("\n".join(lines))
     print("prices ok:", ok, "| message sent:", sent)
