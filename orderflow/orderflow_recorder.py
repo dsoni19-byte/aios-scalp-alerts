@@ -766,6 +766,9 @@ def main():
     stop = threading.Event()
     if not force and os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("ORDERFLOW_CHAT_ID"):
         threading.Thread(target=listen, args=(rec, stop), daemon=True).start()
+    if not force:  # delta entry/exit alerts (owner 2026-12-26); its own thread, never touches the recording
+        import delta_alert
+        threading.Thread(target=delta_alert.run, args=(rec, stop, sys.modules[__name__]), daemon=True).start()
     rec.run()
     stop.set()
 
