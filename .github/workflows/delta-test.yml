@@ -4,6 +4,8 @@ name: delta-test
 # The daily delta alerts themselves run inside orderflow-recorder. Never places orders.
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "40 2 28 12 *"  # one check before the first live day, 08:10 IST on 28 Dec 2026; remove afterwards
   push:
     branches: [main]
     paths: [.github/workflows/delta-test.yml]
