@@ -1,9 +1,12 @@
 name: delta-test
 
-# Started by hand only: sends one test message to the private "delta" channel with the present ATM option prices.
+# Runs when started by hand or when this file itself changes: sends one test message to the "delta" channel with the present ATM option prices.
 # The daily delta alerts themselves run inside orderflow-recorder. Never places orders.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/delta-test.yml]
 
 permissions:
   contents: read
@@ -32,5 +35,5 @@ jobs:
           DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
           TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          DELTA_CHAT_ID: ""
+          DELTA_CHAT_ID: "-1005627571088"
         run: python orderflow/delta_alert.py

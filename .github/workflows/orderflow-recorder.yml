@@ -52,6 +52,7 @@ jobs:
           REPO_TOKEN: ${{ github.token }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           ORDERFLOW_CHAT_ID: "-1005868698296"
+          DELTA_CHAT_ID: "-1005627571088"
           ALGO_CHAT_ID: ${{ vars.ALGO_CHAT_ID }}
           PART: ${{ inputs.part }}
           FORCE: ${{ inputs.force }}
