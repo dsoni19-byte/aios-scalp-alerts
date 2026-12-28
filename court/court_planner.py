@@ -31,11 +31,19 @@ API = "https://api.telegram.org"
 FILE = "Court diary (do not unpin).db"
 INDIA = timezone(timedelta(hours=5, minutes=30))
 FRESH = 200  # seconds given to the court data service to fetch fresh records when the owner asks for an update
+WARN = (7, 12, 18)  # hours in which a missing pin is reported
+UNPINNED = """The court planner has stopped, because its diary file was unpinned. Nothing is lost.
+
+To start it again: in this channel, find the file "Court diary (do not unpin).db" near the top, press and hold it, and tap Pin."""
 QUIET, LONGEST = 150, 420  # keep listening this long after a message; never longer than this in one run
 
 
 class Stop(Exception):
     """A problem that ends the run. The text is safe to print."""
+
+
+class NotPinned(Stop):
+    """Someone unpinned the diary file, so nothing works until it is pinned again."""
 
 
 class Telegram:
@@ -84,7 +92,7 @@ class Telegram:
     def fetch(self):
         document = self.pinned().get("document")
         if not document:
-            raise Stop("the diary file is not pinned in the channel")
+            raise NotPinned("the diary file is not pinned in the channel")
         path = self.call("getFile", file_id=document["file_id"])["file_path"]
         return self.open(f"{API}/file/bot{self.token}/{path}", 60)
 
@@ -210,7 +218,14 @@ def main():
     chat = int(os.environ["COURT_CHAT_ID"])
     own = os.environ.get("COURT_BOT_TOKEN", "").strip()
     telegram = Telegram(own or os.environ["TELEGRAM_BOT_TOKEN"].strip(), chat)
-    state = load(telegram.fetch())
+    try:
+        content = telegram.fetch()
+    except NotPinned:
+        clock = datetime.now(INDIA)
+        if clock.hour in WARN and clock.minute < 30:  # one of the two runs in that hour
+            agent.send_with(telegram.call, chat, UNPINNED)
+        raise
+    state = load(content)
     diary = agent.Agent(state, instant=True)
     due = diary.reminder(datetime.now(INDIA).replace(tzinfo=None))
     if due:
