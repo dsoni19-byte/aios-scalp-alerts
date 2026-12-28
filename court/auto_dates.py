@@ -66,8 +66,11 @@ def step(court, diary, case, note, now, force=False):
         return None
     data = court.call(f"case/{cnr}", dt.DETAIL).get("courtCaseData") or {}
     new, today = dt.day(data.get("nextHearingDate")), now.date()
-    if made and not dt.same_parties(case, data):
-        return give_up(case, note, "I cannot find this case online with certainty.")
+    if made:
+        if not dt.same_parties(case, data):
+            return give_up(case, note, "I cannot find this case online with certainty.")
+        with app.Db() as db:  # kept, because the stage it may come from changes with the next date
+            app.update_case(db, case["id"], {"cnr": made})
     if "DISPOS" in str(data.get("caseStatus")).upper():
         return give_up(case, note, "The court record shows this case as decided. I did not close it.")
     if new > today.isoformat() and new != note["offered"]:  # a date the owner has undone is not saved again

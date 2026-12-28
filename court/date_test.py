@@ -76,9 +76,13 @@ def is_drt(row):
 
 
 def drt_number(case):
-    """The court ID of a DRT III Chandigarh case, made from its type, number and year: OA 474/2024 is DRTC3OA004742024.
+    """The court ID of a DRT III Chandigarh case, made from its type, number and year: OA 12/2020 is DRTC3OA000122020.
+    When the stage names an application in the case, like "MA to restore 34/21", the dates are in that one, so it is used.
     '' for any other case, or when a part is missing."""
     kind, number, year = (str(case[k] or "").strip().upper() for k in ("case_type", "case_no", "case_year"))
+    inner = re.search(r"\b(MA|IA)\b[^\d/]{0,30}(\d{1,5})\s*/\s*(\d{4}|\d{2})\b", str(case.get("stage") or "").upper())
+    if inner:
+        kind, number, year = inner[1], inner[2], ("20" + inner[3])[-4:]
     if (case["cnr"] or case["court_type"] != "DRT" or not re.search(r"\bIII\b", case["court_name"] or "")
             or not re.fullmatch(r"[A-Z]{2}", kind) or not re.fullmatch(r"\d{1,5}", number) or not re.fullmatch(r"\d{4}", year)):
         return ""
@@ -92,7 +96,7 @@ def same_parties(case, data):
 
 
 def own_number(row):
-    """'number/year' of a found case. DRT rows come without one, but their court ID holds it: DRTC3OA004742024."""
+    """'number/year' of a found case. DRT rows come without one, but their court ID holds it: DRTC3OA000122020."""
     in_id = re.fullmatch(r"DRT[A-Z0-9]{2}[A-Z]{2}(\d{5})(\d{4})", str(row.get("cnr") or "").upper())
     return row.get("registrationNumber") or (f"{int(in_id[1])}/{in_id[2]}" if in_id else "")
 
