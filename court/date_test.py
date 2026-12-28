@@ -75,6 +75,28 @@ def is_drt(row):
     return "DRT" in (str(row.get("courtCode")) + str(row.get("cnr"))).upper()
 
 
+def drt_number(case):
+    """The court ID of a DRT III Chandigarh case, made from its type, number and year: OA 474/2024 is DRTC3OA004742024.
+    '' for any other case, or when a part is missing."""
+    kind, number, year = (str(case[k] or "").strip().upper() for k in ("case_type", "case_no", "case_year"))
+    if (case["cnr"] or case["court_type"] != "DRT" or not re.search(r"\bIII\b", case["court_name"] or "")
+            or not re.fullmatch(r"[A-Z]{2}", kind) or not re.fullmatch(r"\d{1,5}", number) or not re.fullmatch(r"\d{4}", year)):
+        return ""
+    return f"DRTC3{kind}{int(number):05d}{year}"
+
+
+def same_parties(case, data):
+    """Both sides' names from the diary must be somewhere in the court record."""
+    record = str(data).upper()
+    return all(any(w.upper() in record for w in words(case[side])) for side in ("petitioner", "respondent"))
+
+
+def own_number(row):
+    """'number/year' of a found case. DRT rows come without one, but their court ID holds it: DRTC3OA004742024."""
+    in_id = re.fullmatch(r"DRT[A-Z0-9]{2}[A-Z]{2}(\d{5})(\d{4})", str(row.get("cnr") or "").upper())
+    return row.get("registrationNumber") or (f"{int(in_id[1])}/{in_id[2]}" if in_id else "")
+
+
 def candidates(court, case):
     one, two = words(case["petitioner"]), words(case["respondent"])
     if not one or not two:
@@ -98,7 +120,7 @@ def choose(case, rows):
     pending = [r for r in rows if "DISPOS" not in str(r.get("caseStatus")).upper()]
     mine, year = number(case["case_no"]), str(case["case_year"] or "")
     if mine and year:
-        same = [r for r in rows if number(r.get("registrationNumber")) == mine and year in str(r.get("registrationNumber"))]
+        same = [r for r in rows if number(own_number(r)) == mine and year in own_number(r)]
         if len(same) == 1:
             return same[0], []
         return None, same or pending
@@ -131,17 +153,26 @@ def show(value):
 
 def check(court, case, today):
     cnr, maybe = (case["cnr"] or "").strip().upper(), []
+    made = "" if cnr else drt_number(case)
+    if made:
+        data, seen = latest(court, made)
+        if same_parties(case, data):
+            return verdict_for(case, made, data, seen, today)
     if not cnr:
         found, maybe = choose(case, candidates(court, case))
         cnr = found["cnr"] if found else ""
     if not cnr:
         if not maybe:
             return "NOT FOUND", []
-        return "NOT SURE", [f"{r.get('cnr')}  {r.get('registrationNumber') or 'no number'}  next {show(day(r.get('nextHearingDate')))}"
+        return "NOT SURE", [f"{r.get('cnr')}  {own_number(r) or 'no number'}  next {show(day(r.get('nextHearingDate')))}"
                             for r in maybe[:4]] + ([f"and {len(maybe) - 4} more"] if len(maybe) > 4 else [])
     data, seen = latest(court, cnr)
     if not data:
         return "NOT FOUND", [f"{cnr} gave no answer"]
+    return verdict_for(case, cnr, data, seen, today)
+
+
+def verdict_for(case, cnr, data, seen, today):
     theirs = day(data.get("nextHearingDate"))
     note = [f"{cnr}  (their copy: {show(seen)})"]
     if "DISPOS" in str(data.get("caseStatus")).upper():
