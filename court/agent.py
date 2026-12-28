@@ -38,7 +38,9 @@ Sharma 12 Feb arguments - also set the purpose
 close Sharma - mark a case closed
 add Ram v Shyam 12 Feb - add a case
 
-You can also forward an eCourts SMS here."""
+You can also forward an eCourts SMS here.
+
+I read messages at 7 and 37 minutes past every hour, about 6:37 am to 10:37 pm. For 2 minutes after I answer, I answer at once."""
 
 
 def load(path):
