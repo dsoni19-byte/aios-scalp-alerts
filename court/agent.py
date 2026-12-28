@@ -37,6 +37,7 @@ Sharma 12 Feb - set the next date
 Sharma 12 Feb arguments - also set the purpose
 close Sharma - mark a case closed
 add Ram v Shyam 12 Feb - add a case
+CNR PBXX010000012020 Sharma - save the CNR number of a case
 
 You can also forward an eCourts SMS here.
 
@@ -170,7 +171,7 @@ class Agent:
         with app.Db() as db:
             last = db.execute("SELECT coalesce(max(id),0) FROM hearings").fetchone()[0]
             old = dict(app.case_row(db, case_id)) if case_id else None
-        return {"case_id": case_id, "last": last, "old": old and {k: old[k] for k in ("next_date", "stage", "status")}}
+        return {"case_id": case_id, "last": last, "old": old and {k: old[k] for k in ("next_date", "stage", "status", "cnr")}}
 
     def read(self, message, today=None):
         today = today or date.today()
@@ -191,6 +192,13 @@ class Agent:
             closing = re.match(r"(?i)\s*(?:close|closed|dispose|disposed|decided)\s+(.+)", message)
             if closing:
                 return self.pick(search(db, closing[1]), "Mark this case closed?", {"do": "close"}, "Yes, close it")
+            number = re.match(r"(?i)\s*cnr\b[\s:]*([a-z]{4}[a-z0-9]{2}\d{10})\s+(.+)", message)
+            if number:
+                cnr = number[1].upper()
+                other = [c for c in active(db) if c["cnr"] == cnr]
+                if other:
+                    return f"That CNR number is already saved for {app.label(other[0])}.", []
+                return self.pick(search(db, number[2]), f"Save CNR {cnr}?", {"do": "cnr", "cnr": cnr}, "Yes, save it")
             adding = re.match(r"(?i)\s*add\s+(.+)", message, re.S)
             if adding:
                 _, names, stage = find_date(adding[1], today)
@@ -245,6 +253,9 @@ class Agent:
             case = app.case_row(db, op["case_id"])
             if case["deleted_at"] or case["status"] != "active":
                 raise app.UserError("This case is no longer active, so nothing was changed.")
+            if op["do"] == "cnr":
+                app.update_case(db, case["id"], {"cnr": op["cnr"]})
+                return f"Saved: {app.label(case)}\nCNR: {op['cnr']}\nI will look up its new dates with this number."
             if op["do"] == "date" and case["next_date"] == op["next_date"] and op["stage"] in ("", case["stage"]):
                 return f"Already saved: {app.label(case)}\nNext date: {show(case['next_date'])}"
             held = case["next_date"] if case["next_date"] and case["next_date"] <= today else ""
