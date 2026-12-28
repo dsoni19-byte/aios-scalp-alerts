@@ -11,14 +11,14 @@ import agent
 import app
 import date_test as dt
 
-LIMIT = 150.0  # rupees of the Rs 200 free credit; the rest was used by the earlier tests
+LIMIT = 120.0  # rupees of the Rs 200 free credit; the rest was used by the date tests
 READY = timedelta(minutes=10)  # their fresh court data can take this long
 GAPS = (1, 2, 4)  # days to wait after a look that found no new date; then the owner is asked
 SKIP = ("MSME Council",)  # not online
 
 
-def due(state, now):
-    """(case, its note) for every case whose date has passed and whose next step is due."""
+def due(state, now, force=False):
+    """(case, its note) for every case whose date has passed and whose next step is due (all of them when forced)."""
     today, notes = now.date().isoformat(), state.setdefault("cases", {})
     with app.Db() as db:
         cases = [dict(c) for c in agent.active(db)]
@@ -29,7 +29,7 @@ def due(state, now):
         if not note or note["for"] != case["next_date"]:
             note = notes[str(case["id"])] = {"for": case["next_date"], "tries": 0, "after": "", "asked": False,
                                              "offered": (note or {}).get("offered", "")}
-        if not note.get("done") and note["after"] <= now.isoformat():
+        if force or not note.get("done") and note["after"] <= now.isoformat():
             yield case, note
 
 
@@ -50,7 +50,7 @@ def give_up(case, note, why):
     return f"{why}\n{app.label(case)}\nIts date was {agent.show(case['next_date'])}. Please send me the new date.", []
 
 
-def step(court, diary, case, note, now):
+def step(court, diary, case, note, now, force=False):
     """One step for one case. Returns a message for the owner, or None."""
     cnr = find(court, case)
     if not cnr:
@@ -68,6 +68,9 @@ def step(court, diary, case, note, now):
         before = diary.snapshot(case["id"])
         text = diary.carry_out({"do": "date", "case_id": case["id"], "next_date": new, "stage": ""}, today)
         return "New date found by itself\n" + text, [diary.ask({"do": "undo", **before}, "Undo")]
+    if force:  # an extra look the owner asked for does not use up the planned ones
+        note["asked"] = False
+        return None
     note["tries"] += 1
     if note["tries"] > len(GAPS):
         return give_up(case, note, "The court website still shows no new date for this case.")
@@ -75,7 +78,7 @@ def step(court, diary, case, note, now):
     return None
 
 
-def run(diary, whole, key, now, keep, send):
+def run(diary, whole, key, now, keep, send, force=False):
     """Do every step that is due. keep() stores the diary and is always called before a message goes out."""
     state = whole.setdefault("auto", {})
     if state.get("off"):
@@ -83,12 +86,12 @@ def run(diary, whole, key, now, keep, send):
     dt.LIMIT = LIMIT
     court = dt.Court(key)
     court.spent = state.get("spent", 0.0)
-    for case, note in list(due(state, now)):
+    for case, note in list(due(state, now, force)):
         message = None
         try:
-            message = step(court, diary, case, note, now)
+            message = step(court, diary, case, note, now, force)
         except dt.Fault:
-            note["faults"] = note.get("faults", 0) + 1
+            note["faults"], note["failed"] = note.get("faults", 0) + 1, True
             note["after"] = (now + timedelta(hours=6)).isoformat()
             if note["faults"] >= 4:
                 message = give_up(case, note, "The date service gave no answer for this case, four times.")
@@ -104,3 +107,28 @@ def run(diary, whole, key, now, keep, send):
             send(*message)
         if state.get("off"):
             return
+
+
+def look_now(diary, whole, key, now, keep, send, wait):
+    """The owner asked for an update: look up every overdue case at once. Returns a line that says what happened.
+    At most once a day, because each look uses the free credit."""
+    state, today = whole.setdefault("auto", {}), now.date().isoformat()
+    if not key or state.get("off"):
+        return "New dates could not be checked online: " + (state.get("off") or "no key") + "."
+    if state.get("looked") == today:
+        return "The court records were already checked today."
+    cases = [c for c, _ in due(state, now, True)]
+    if not cases:
+        return "No date has passed, so there was nothing to look up online."
+    state["looked"] = today
+    for case in cases:  # start from asking for fresh data, whatever step the planned look was at
+        state["cases"][str(case["id"])].update(asked=False, failed=False)
+    run(diary, whole, key, now, keep, send, True)
+    wait()
+    run(diary, whole, key, now, keep, send, True)
+    if state.get("off"):
+        return "New dates could not be checked online: " + state["off"] + "."
+    left = [(app.label(c), n.get("failed")) for c, n in due(state, now, True) if any(c["id"] == x["id"] for x in cases)]
+    none, failed = ", ".join(c for c, bad in left if not bad), ", ".join(c for c, bad in left if bad)
+    return ("Court records checked now." + (f" No new date there yet for: {none}." if none else "")
+            + (f" The date service did not answer for: {failed}." if failed else ""))

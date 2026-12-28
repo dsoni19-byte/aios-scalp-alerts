@@ -10,6 +10,7 @@ TELEGRAM_BOT_TOKEN  used when there is no own bot: sends only, because other pro
 """
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -29,7 +30,8 @@ import app  # noqa: E402
 API = "https://api.telegram.org"
 FILE = "Court diary (do not unpin).db"
 INDIA = timezone(timedelta(hours=5, minutes=30))
-QUIET, LONGEST = 150, 480  # keep listening this long after a message; never longer than this in one run
+FRESH = 200  # seconds given to the court data service to fetch fresh records when the owner asks for an update
+QUIET, LONGEST = 150, 420  # keep listening this long after a message; never longer than this in one run
 
 
 class Stop(Exception):
@@ -124,6 +126,39 @@ def save(telegram, state):
     telegram.keep((app.DATA / "diary.db").read_bytes())
 
 
+UPDATE = set("update updated refresh check new my the todays today s list lists case cases court all please pls plz pl kindly now send me "
+             "karo kar do and give show".split())
+
+
+def wants_update(words):
+    """'update my list' and the like. 'update date' or a party name is something else."""
+    found = re.findall(r"[a-z]+", words.lower())
+    return bool({"update", "updated", "refresh"} & set(found)) and set(found) <= UPDATE
+
+
+def update_list(telegram, diary, state, chat):
+    """The owner asked for a fresh list: look for new dates online, then send the list."""
+    import auto_dates
+    clock, today = datetime.now(INDIA).replace(tzinfo=None), datetime.now(INDIA).date()
+    send = lambda *message: agent.send_with(telegram.call, chat, *message)
+    try:
+        note = auto_dates.look_now(diary, state, os.environ.get("ECOURTS_KEY", "").strip(), clock,
+                                   lambda: save(telegram, state), send, lambda: time.sleep(FRESH))
+    except (OSError, ValueError, KeyError):
+        note = "New dates could not be checked online this time."
+    with app.Db() as db:
+        first, last = today.isoformat(), (today + timedelta(days=7)).isoformat()
+        parts = [agent.listing(f"Updated list - today, {agent.show(first)}", agent.between(db, first, first)),
+                 agent.listing("Next 7 days", agent.between(db, (today + timedelta(days=1)).isoformat(), last), True)]
+        past = [c for c in agent.active(db) if c["next_date"] and c["next_date"] < first]
+    if past:
+        parts.append(agent.listing("Date has passed, new date needed", past, True)
+                     + "\n\nIf you know a new date, send it like: Sharma 12 Feb")
+    send("\n\n".join(parts + [note]))
+    state.pop("update", None)
+    save(telegram, state)
+
+
 def answer(diary, chat, update):
     """(reply, buttons) for one update, or None when it is not for the planner."""
     query, post = update.get("callback_query"), update.get("channel_post") or update.get("message")
@@ -134,6 +169,9 @@ def answer(diary, chat, update):
         if query:
             return diary.press(query.get("data", "")), []
         words = post.get("text") or post.get("caption")
+        if words and wants_update(words):
+            diary.state["update"] = True
+            return "Checking the court records now. Your updated list will come here in about 5 minutes.", []
         return diary.reply(words) if words else None
     except app.UserError as problem:
         return str(problem), []
@@ -156,6 +194,8 @@ def listen(telegram, diary, state, chat):
             save(telegram, state)
             if result:
                 agent.send_with(telegram.call, chat, *result)
+        if state.get("update"):
+            return  # do not keep the owner waiting; anything sent meanwhile is read in the next run
 
 
 def look_up(telegram, diary, state, chat):
@@ -179,6 +219,8 @@ def main():
         save(telegram, state)
     if own:
         listen(telegram, diary, state, chat)
+        if state.get("update"):  # also finishes a request that an earlier run could not
+            update_list(telegram, diary, state, chat)
         look_up(telegram, diary, state, chat)
     print("finished; list sent" if due else "finished; no list due")
 

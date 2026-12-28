@@ -27,6 +27,7 @@ FILLER = set("next new date dates hearing of for is to on in at the case cases m
              "and please ki ka ke ko hai kab agli tarikh details detail status v vs s ms".split())
 HELP = """Send me a message like these:
 
+update my list - look for new dates and send a fresh list
 today / tomorrow / week
 12 Jan - the cases on that day
 all - every active case
