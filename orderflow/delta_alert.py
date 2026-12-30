@@ -5,7 +5,7 @@ Rule, on closed 5-minute candles of the index future (buy/sell split = the recor
   ENTRY  delta/total is on the same side as the previous candle, at least 3 times as large, and at least 10%.
          More buying = buy the ATM call (CE); more selling = buy the ATM put (PE). Nearest expiry, strike nearest the index.
   STOP   the future trades at or beyond the low (CE) or high (PE) of that candle.
-  EXIT   a later candle's delta/total is 20% or more below its best since entry, or 15:28.
+  EXIT   a later candle's delta/total is 25% or more below its best since entry, or 15:28.
 One open trade per index. The morning job hands the open trades to the afternoon job at 12:15 in one encrypted file.
 """
 import base64
@@ -18,7 +18,7 @@ import time
 import requests
 
 INDEX = {"NIFTY": 13, "BANKNIFTY": 25}  # Dhan index ids
-JUMP, FLOOR, KEEP = 3.0, 0.10, 0.80
+JUMP, FLOOR, KEEP = 3.0, 0.10, 0.75  # exit at 25% below the best (owner 2026-12-30; was 20%)
 FIRST, LAST_ENTRY, CLOSE_OUT = 9 * 60 + 15, 15 * 60 + 20, 15 * 60 + 28
 HANDOVER = 12 * 60 + 15  # the morning job decides candles that end by 12:15, the afternoon job the later ones
 LATE = 90  # seconds after the candle ends; an older entry is not sent
@@ -186,7 +186,7 @@ class Watch:
             f"Strong {side}: delta/total {pct(t['ratio'])}, was {pct(t['old'])} ({'more than 20' if times > 20 else format(times, '.1f')} times)",
             f"Minutes {clock(t['end'] - 5)}-{clock(t['end'] - 1)} (type this in Order Flow to check)",
             f"STOP: if {x.name} future goes {'below' if t['side'] > 0 else 'above'} {t['stop']:,.1f} (now {price:,.1f})",
-            "EXIT message comes when a later 5-minute candle is 20% or more below the best one, or at the stop.", FOOT]))
+            "EXIT message comes when a later 5-minute candle is 25% or more below the best one, or at the stop.", FOOT]))
 
     def leave(self, x, why, at):
         t, x.trade = x.trade, None
