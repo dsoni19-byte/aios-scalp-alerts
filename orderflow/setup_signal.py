@@ -5,20 +5,21 @@ WARN = "PRACTICE ONLY - not proven, do not trade on this. Buy/sell figures are e
 
 
 def near_bars(table):
-    """-> {minute: (open, high, low, close, buy, sell)} of the current-month BANKNIFTY future (the same choice as
-    the Order Flow and Delta messages, INC-20261230-126)."""
-    from orderflow_recorder import current_month
-    sym = current_month({r[0] for r in table[1:] if r[1] >= "09:15"}, "BANKNIFTY")
-    if not sym:
+    """-> {minute: (open, high, low, close, buy, sell)} of the BANKNIFTY future with most volume from 09:15."""
+    vol = {}
+    for r in table[1:]:
+        if r[0].split("-")[0] == "BANKNIFTY" and r[1] >= "09:15":
+            vol[r[0]] = vol.get(r[0], 0) + r[10]
+    if not vol:
         return None, {}
+    sym = max(vol, key=vol.get)
     return sym, {r[1]: (float(r[2]), float(r[3]), float(r[4]), float(r[5]), float(r[6]), float(r[7])) for r in table[1:] if r[0] == sym}
 
 
 def signal_text(day, table, gap=False):
     """-> message, or None while the 09:17 price is not there yet (only needed when there is a trade)."""
-    from orderflow_recorder import month_name
+    head = f"9:17 SETUP {day} (BANKNIFTY futures)\n"
     sym, b = near_bars(table)
-    head = f"9:17 SETUP {day} ({month_name(sym or 'BANKNIFTY')})\n"
     if gap:
         return head + "NO SIGNAL: the data feed broke during 09:15-09:17.\n" + WARN
     if "09:15" not in b or "09:16" not in b:
