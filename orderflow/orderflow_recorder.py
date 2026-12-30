@@ -414,6 +414,20 @@ def build_orderflow(rows):
     return out
 
 
+def current_month(symbols, und):
+    """The current-month future of `und`: the earliest expiry among the recorded contracts, until it expires (owner 2026-12-30).
+    The one choice for Delta alerts, Order Flow messages and the day PDF; expired contracts are never recorded.
+    Before, each program chose by volume for itself, so in expiry week they showed different months."""
+    mine = {s for s in symbols if s.split("-")[0] == und}
+    return min(mine, key=lambda s: dt.datetime.strptime(s.split("-")[1], "%b%Y")) if mine else None
+
+
+def month_name(sym):
+    """'NIFTY-Jan2027-FUT' -> 'NIFTY Jan future'."""
+    p = (sym or "").split("-")
+    return f"{p[0]} {p[1][:3]} future" if len(p) > 2 else p[0]
+
+
 def flow_text(day, table, show, asked=False):
     """Comparison layout (owner 2026-12-16): for each underlying, BUY / SELL / DIFF of each minute in `show`, then the
     running total from 09:15 at the same minutes. A missing minute is stated and its totals are marked incomplete.
@@ -425,11 +439,7 @@ def flow_text(day, table, show, asked=False):
 
     out = [f"Order Flow {show[0] if len(show) == 1 else show[0] + '-' + show[-1]} - {day}"]
     for und in ("BANKNIFTY", "NIFTY"):
-        vol = {}
-        for r in table[1:]:
-            if r[0].split("-")[0] == und and r[1] >= "09:15":
-                vol[r[0]] = vol.get(r[0], 0) + r[10]
-        sym = max(vol, key=vol.get) if vol else None  # near month = most volume
+        sym = current_month({r[0] for r in table[1:]}, und)
         mins = {r[1]: (r[6], r[7]) for r in table[1:] if r[0] == sym}
         one, total, buy, sell, gap = [], [], 0, 0, False
         first, last = 9 * 60 + 15, int(show[-1][:2]) * 60 + int(show[-1][3:])
@@ -442,7 +452,7 @@ def flow_text(day, table, show, asked=False):
             if m in show:
                 one.append(line(m, *mins[m]) if m in mins else f"{m}  DATA MISSING")
                 total.append(line(m, buy, sell, " *" if gap else ""))
-        head = [und, "1 MIN    BUY   SELL    DIFF      %"]
+        head = [month_name(sym) if sym else und, "1 MIN    BUY   SELL    DIFF      %"]
         if asked:  # total of the minutes asked for, then 09:15 to the last of them (owner 2026-12-17)
             got = [mins[m] for m in show if m in mins]
             sums = line(f"{len(show)}MIN", sum(v[0] for v in got), sum(v[1] for v in got), " *" if len(got) < len(show) else "")

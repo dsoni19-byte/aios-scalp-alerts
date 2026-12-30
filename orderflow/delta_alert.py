@@ -33,6 +33,12 @@ def pct(x):
     return f"{100 * x:+.0f}%"
 
 
+def month(sym):
+    """'NIFTY-Jan2027-FUT' -> 'NIFTY Jan future': the same contract name the Order Flow messages show."""
+    p = sym.split("-")
+    return f"{p[0]} {p[1][:3]} future" if len(p) > 2 else sym
+
+
 class Index:
     """The rule for one index. Pure logic: no network."""
 
@@ -51,7 +57,8 @@ class Index:
                 t["best"] = max(t["best"], now)
                 return None
             self.blocked = end
-            return ("exit", f"delta/total fell from {pct(t['best'] * t['side'])} to {pct(ratio)}")
+            return ("exit", f"minutes {clock(end - 5)}-{clock(end - 1)} delta/total is {pct(ratio)}; best since entry was "
+                            f"{pct(t['best'] * t['side'])}, entry was {pct(t['ratio'])}")
         if not self.prev or not prev or prev[0] != end - 5 or end <= self.blocked or end > LAST_ENTRY:
             return None
         old = prev[1]
@@ -100,10 +107,10 @@ class Watch:
             return None, None, None, 0
         return sum(r[9] for r in table) / total, max(r[3] for r in table), min(r[4] for r in table), total
 
-    def pick(self, name, end):
-        """The month with more volume in the first candle seen; kept for the whole day."""
-        syms = sorted({s for s in self.rec.counts if s.split("-")[0] == name})
-        return max(syms, key=lambda s: self.bar(s, end)[3])
+    def pick(self, name):
+        """The current-month future, the same contract the Order Flow messages show."""
+        from orderflow_recorder import current_month
+        return current_month(self.rec.counts, name)
 
     # ---- one pass, called every second or two
     def step(self, at):
@@ -144,7 +151,7 @@ class Watch:
         if end > 15 * 60 + 30:
             return
         for x in self.ix.values():
-            x.sym = x.sym or self.pick(x.name, end)
+            x.sym = x.sym or self.pick(x.name)
             ratio, high, low, _ = self.bar(x.sym, end)
             what = x.candle(end, ratio, high, low, not self.lost(end - 5, end))
             if not what:
@@ -174,12 +181,12 @@ class Watch:
         side = "buying" if t["side"] > 0 else "selling"
         times = abs(t["ratio"] / t["old"])
         self.send("\n".join([
-            f"DELTA ENTRY - {x.name}",
+            f"DELTA ENTRY - {month(x.sym)}",
             f"BUY {t['name']}" + (f" near {q['price']:,.1f} (expiry {q['expiry']})" if q else " (option price not available now)"),
             f"Strong {side}: delta/total {pct(t['ratio'])}, was {pct(t['old'])} ({'more than 20' if times > 20 else format(times, '.1f')} times)",
-            f"Candle {clock(t['end'] - 5)}-{clock(t['end'])}",
+            f"Minutes {clock(t['end'] - 5)}-{clock(t['end'] - 1)} (type this in Order Flow to check)",
             f"STOP: if {x.name} future goes {'below' if t['side'] > 0 else 'above'} {t['stop']:,.1f} (now {price:,.1f})",
-            "EXIT message comes when delta/total falls 20%.", FOOT]))
+            "EXIT message comes when a later 5-minute candle is 20% or more below the best one, or at the stop.", FOOT]))
 
     def leave(self, x, why, at):
         t, x.trade = x.trade, None
@@ -188,7 +195,7 @@ class Watch:
         x.done.append([t["name"], gain])
         line = (f"Now near {q['price']:,.1f}, entry was {t['paid']:,.1f}: {gain:+,.1f} points" if gain is not None
                 else "Option price not available now.")
-        self.send(f"DELTA EXIT - {x.name}\nSELL {t['name']}\nReason: {why}\n{line}\n{FOOT}")
+        self.send(f"DELTA EXIT - {month(x.sym)}\nSELL {t['name']}\nReason: {why}\n{line}\n{FOOT}")
 
     def summary(self):
         out = ["DELTA - today's alerts"]

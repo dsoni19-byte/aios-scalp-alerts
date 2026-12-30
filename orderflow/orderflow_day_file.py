@@ -12,9 +12,13 @@ import io
 import json
 import os
 import sys
+import types
 from zoneinfo import ZoneInfo
 
 import requests
+
+sys.modules.setdefault("websocket", types.ModuleType("websocket"))  # the recorder needs it, this short job does not install it
+from orderflow_recorder import current_month  # noqa: E402
 
 SESSION = ((9, 15), (15, 44))  # same minutes the recorder's day check expects
 ROWS_PER_PAGE = 56
@@ -48,11 +52,7 @@ def day_minutes(day):
         gaps += json.loads(meta).get("gaps", []) if meta else []
     out = {}
     for und in ("BANKNIFTY", "NIFTY"):
-        vol = {}
-        for r in rows:
-            if r["symbol"].split("-")[0] == und and r["minute_ist"] >= "09:15":
-                vol[r["symbol"]] = vol.get(r["symbol"], 0) + int(float(r["total_vol"]))
-        sym = max(vol, key=vol.get) if vol else None  # near month = most volume
+        sym = current_month({r["symbol"] for r in rows}, und)  # same month as the Order Flow and Delta messages
         out[und] = {r["minute_ist"]: (int(float(r["buy_vol"])), int(float(r["sell_vol"]))) for r in rows if r["symbol"] == sym}
     return out, gaps
 
