@@ -77,10 +77,10 @@ class Telegram:
         request = urllib.request.Request(f"{API}/bot{self.token}/{method}", body, {"Content-Type": "application/json"})
         return json.loads(self.open(request, wait))["result"]
 
-    def upload(self, method, content, **data):
+    def upload(self, method, content, name=FILE, **data):
         mark = uuid.uuid4().hex
         parts = [f'--{mark}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode() for k, v in data.items()]
-        parts.append(f'--{mark}\r\nContent-Disposition: form-data; name="document"; filename="{FILE}"\r\n'
+        parts.append(f'--{mark}\r\nContent-Disposition: form-data; name="document"; filename="{name}"\r\n'
                      "Content-Type: application/octet-stream\r\n\r\n".encode() + content + b"\r\n")
         request = urllib.request.Request(f"{API}/bot{self.token}/{method}", b"".join(parts) + f"--{mark}--\r\n".encode(),
                                          {"Content-Type": f"multipart/form-data; boundary={mark}"})
@@ -180,6 +180,10 @@ def answer(diary, chat, update):
         if words and wants_update(words):
             diary.state["update"] = True
             return "Checking the court records now. Your updated list will come here in about 5 minutes.", []
+        asked = re.match(r"(?i)\s*details?\b(?:\s+of)?[\s:]+([a-z]{4}[a-z0-9]{2}\d{10})\s*$", words or "")
+        if asked:
+            diary.state["details"] = asked[1].upper()
+            return "Getting the full details of that case. They will come here in a few minutes.", []
         return diary.reply(words) if words else None
     except app.UserError as problem:
         return str(problem), []
@@ -202,7 +206,7 @@ def listen(telegram, diary, state, chat):
             save(telegram, state)
             if result:
                 agent.send_with(telegram.call, chat, *result)
-        if state.get("update"):
+        if state.get("update") or state.get("details"):
             return  # do not keep the owner waiting; anything sent meanwhile is read in the next run
 
 
@@ -236,6 +240,9 @@ def main():
         listen(telegram, diary, state, chat)
         if state.get("update"):  # also finishes a request that an earlier run could not
             update_list(telegram, diary, state, chat)
+        if state.get("details"):
+            import case_details
+            case_details.tell(telegram, state, os.environ.get("ECOURTS_KEY", "").strip(), chat, lambda: save(telegram, state))
         look_up(telegram, diary, state, chat)
     print("finished; list sent" if due else "finished; no list due")
 

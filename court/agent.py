@@ -38,6 +38,7 @@ Sharma 12 Feb arguments - also set the purpose
 close Sharma - mark a case closed
 add Ram v Shyam 12 Feb - add a case
 CNR PBXX010000012020 Sharma - save the CNR number of a case
+details PBXX010000012020 - parties, advocates, hearings and orders of any case
 
 You can also forward an eCourts SMS here.
 

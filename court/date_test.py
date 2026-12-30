@@ -32,7 +32,7 @@ class Court:
     def __init__(self, key):
         self.key, self.spent = key, 0.0
 
-    def call(self, path, price, post=False, **query):
+    def call(self, path, price, post=False, patience=45, **query):
         if self.spent + price > LIMIT:
             raise cp.Stop("the spending limit for this test was reached")
         url = f"{BASE}/{path}" + ("?" + urllib.parse.urlencode(query, doseq=True) if query else "")
@@ -40,7 +40,7 @@ class Court:
             "Authorization": f"Bearer {self.key}", "Accept": "application/json", "User-Agent": "court-planner/1.0"})
         self.spent += price  # counted before the call, so a lost answer can never lead to overspending
         try:
-            with urllib.request.urlopen(request, timeout=45) as reply:
+            with urllib.request.urlopen(request, timeout=patience) as reply:
                 return json.loads(reply.read()).get("data") or {}
         except urllib.error.HTTPError as error:
             if error.code in (401, 402, 403):
