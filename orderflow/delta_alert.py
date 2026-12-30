@@ -1,8 +1,9 @@
 """Delta alerts (owner 2026-12-26): NIFTY and BANKNIFTY, sent to the private "delta" Telegram channel. Never places orders.
 
 Runs inside the order-flow recorder, in its own thread; a failure here never touches the recording.
-Rule, on closed 5-minute candles of the index future (buy/sell split = the recorder's approximation):
-  ENTRY  delta/total is on the same side as the previous candle, at least 3 times as large, and at least 10%.
+Rule, on closed 3-minute candles of the index future (buy/sell split = the recorder's approximation):
+  ENTRY  delta/total is on the same side as the previous candle, at least 3 times as large, and at least 10%;
+         buying minus selling of that candle is more than 1000 (BANKNIFTY) or 3000 (NIFTY) on that side (owner 2026-12-30).
          More buying = buy the ATM call (CE); more selling = buy the ATM put (PE). Nearest expiry, strike nearest the index.
   STOP   the future trades at or beyond the low (CE) or high (PE) of that candle.
   EXIT   a later candle's delta/total is 25% or more below its best since entry, or 15:28.
@@ -19,6 +20,8 @@ import requests
 
 INDEX = {"NIFTY": 13, "BANKNIFTY": 25}  # Dhan index ids
 JUMP, FLOOR, KEEP = 3.0, 0.10, 0.75  # exit at 25% below the best (owner 2026-12-30; was 20%)
+CANDLE = 3  # minutes (owner 2026-12-30; was 5)
+NET = {"NIFTY": 3000, "BANKNIFTY": 1000}  # an entry needs more than this, buying minus selling, in its candle
 FIRST, LAST_ENTRY, CLOSE_OUT = 9 * 60 + 15, 15 * 60 + 20, 15 * 60 + 28
 HANDOVER = 12 * 60 + 15  # the morning job decides candles that end by 12:15, the afternoon job the later ones
 LATE = 90  # seconds after the candle ends; an older entry is not sent
@@ -45,8 +48,8 @@ class Index:
     def __init__(self, name):
         self.name, self.sym, self.prev, self.trade, self.blocked, self.done = name, None, None, None, 0, []
 
-    def candle(self, end, ratio, high, low, clean):
-        """A 5-minute candle ending at minute `end`. -> None, ("exit", reason) or ("entry", details)."""
+    def candle(self, end, ratio, net, high, low, clean):
+        """A 3-minute candle ending at minute `end`. -> None, ("exit", reason) or ("entry", details)."""
         prev, self.prev = self.prev, ([end, ratio] if clean and ratio is not None else None)
         t = self.trade
         if t:
@@ -57,15 +60,15 @@ class Index:
                 t["best"] = max(t["best"], now)
                 return None
             self.blocked = end
-            return ("exit", f"minutes {clock(end - 5)}-{clock(end - 1)} delta/total is {pct(ratio)}; best since entry was "
+            return ("exit", f"minutes {clock(end - CANDLE)}-{clock(end - 1)} delta/total is {pct(ratio)}; best since entry was "
                             f"{pct(t['best'] * t['side'])}, entry was {pct(t['ratio'])}")
-        if not self.prev or not prev or prev[0] != end - 5 or end <= self.blocked or end > LAST_ENTRY:
+        if not self.prev or not prev or prev[0] != end - CANDLE or end <= self.blocked or end > LAST_ENTRY:
             return None
         old = prev[1]
-        if old * ratio <= 0 or abs(ratio) < FLOOR or abs(ratio) < JUMP * abs(old):
+        if old * ratio <= 0 or abs(ratio) < FLOOR or abs(ratio) < JUMP * abs(old) or abs(net) <= NET[self.name]:
             return None
         side = 1 if ratio > 0 else -1
-        return ("entry", {"side": side, "best": abs(ratio), "ratio": ratio, "old": old, "end": end, "stop": low if side > 0 else high})
+        return ("entry", {"side": side, "best": abs(ratio), "ratio": ratio, "net": net, "old": old, "end": end, "stop": low if side > 0 else high})
 
     def stopped(self, price):
         t = self.trade
@@ -85,7 +88,7 @@ class Watch:
         self.rec, self.build, self.quote, self.send, self.part = rec, build, quote, send, part
         self.ix = {n: Index(n) for n in INDEX}
         self.pos, self.vol, self.last = 0, {}, {}
-        self.end = FIRST + 5 if part == "1" else HANDOVER + 5
+        self.end = FIRST + CANDLE if part == "1" else HANDOVER + CANDLE
         self.ready, self.told = part == "1", False
 
     # ---- reading the recording
@@ -96,16 +99,17 @@ class Watch:
         return any(s < b and e > a for s, e in gaps) or not self.rec.rows or self.rec.rows[0][0][:8] > a
 
     def bar(self, sym, end):
-        """(delta/total, high, low, volume) of the candle that ends at `end`, from the recorder's own buy/sell split."""
+        """(delta/total, buying minus selling, high, low) of the candle that ends at `end`, from the recorder's own buy/sell split."""
         rows, key = self.rec.rows, lambda r: r[0]
         n = len(rows)
-        i = bisect.bisect_left(rows, clock(end - 7), 0, n, key=key)  # two extra minutes so the split starts with a known side
+        i = bisect.bisect_left(rows, clock(end - CANDLE - 2), 0, n, key=key)  # two extra minutes so the split starts with a known side
         j = bisect.bisect_left(rows, clock(end), i, n, key=key)
-        table = [r for r in self.build([r for r in rows[i:j] if r[1] == sym])[1:] if clock(end - 5) <= r[1] < clock(end)]
+        table = [r for r in self.build([r for r in rows[i:j] if r[1] == sym])[1:] if clock(end - CANDLE) <= r[1] < clock(end)]
         total = sum(r[10] for r in table)
         if not total:
-            return None, None, None, 0
-        return sum(r[9] for r in table) / total, max(r[3] for r in table), min(r[4] for r in table), total
+            return None, 0, None, None
+        net = sum(r[9] for r in table)
+        return net / total, net, max(r[3] for r in table), min(r[4] for r in table)
 
     def pick(self, name):
         """The current-month future, the same contract the Order Flow messages show."""
@@ -147,13 +151,13 @@ class Watch:
                 self.send(self.summary())
 
     def close_candle(self, at):
-        end, self.end = self.end, self.end + 5
+        end, self.end = self.end, self.end + CANDLE
         if end > 15 * 60 + 30:
             return
         for x in self.ix.values():
             x.sym = x.sym or self.pick(x.name)
-            ratio, high, low, _ = self.bar(x.sym, end)
-            what = x.candle(end, ratio, high, low, not self.lost(end - 5, end))
+            ratio, net, high, low = self.bar(x.sym, end)
+            what = x.candle(end, ratio, net, high, low, not self.lost(end - CANDLE, end))
             if not what:
                 continue
             if what[0] == "exit":
@@ -162,7 +166,7 @@ class Watch:
                 if x.trade.get("warned"):
                     continue
                 x.trade["warned"] = True
-                self.send(f"DELTA {x.name}: data was missing for {clock(end - 5)}-{clock(end)}. Exit could not be checked, "
+                self.send(f"DELTA {x.name}: data was missing for {clock(end - CANDLE)}-{clock(end)}. Exit could not be checked, "
                           f"please watch your {x.trade['name']} yourself.")
             else:
                 self.enter(x, what[1], at)
@@ -184,9 +188,10 @@ class Watch:
             f"DELTA ENTRY - {month(x.sym)}",
             f"BUY {t['name']}" + (f" near {q['price']:,.1f} (expiry {q['expiry']})" if q else " (option price not available now)"),
             f"Strong {side}: delta/total {pct(t['ratio'])}, was {pct(t['old'])} ({'more than 20' if times > 20 else format(times, '.1f')} times)",
-            f"Minutes {clock(t['end'] - 5)}-{clock(t['end'] - 1)} (type this in Order Flow to check)",
+            f"Buying minus selling: {t['net']:+,} (limit {NET[x.name]:,})",
+            f"Minutes {clock(t['end'] - CANDLE)}-{clock(t['end'] - 1)} (type this in Order Flow to check)",
             f"STOP: if {x.name} future goes {'below' if t['side'] > 0 else 'above'} {t['stop']:,.1f} (now {price:,.1f})",
-            "EXIT message comes when a later 5-minute candle is 25% or more below the best one, or at the stop.", FOOT]))
+            "EXIT message comes when a later 3-minute candle is 25% or more below the best one, or at the stop.", FOOT]))
 
     def leave(self, x, why, at):
         t, x.trade = x.trade, None
