@@ -1,7 +1,7 @@
 """Delta alerts (owner 2026-12-26): NIFTY and BANKNIFTY, sent to the private "delta" Telegram channel. Never places orders.
 
 Runs inside the order-flow recorder, in its own thread; a failure here never touches the recording.
-Rule, on closed 3-minute candles of the index future (buy/sell split = the recorder's approximation):
+Rule, on closed 5-minute candles of the index future (buy/sell split = the recorder's approximation):
   ENTRY  delta/total is on the same side as the previous candle, at least 3 times as large, and at least 10%;
          buying minus selling of that candle is more than 1000 (BANKNIFTY) or 3000 (NIFTY) on that side (owner 2026-12-30).
          More buying = buy the ATM call (CE); more selling = buy the ATM put (PE). Nearest expiry, strike nearest the index.
@@ -20,7 +20,7 @@ import requests
 
 INDEX = {"NIFTY": 13, "BANKNIFTY": 25}  # Dhan index ids
 JUMP, FLOOR, KEEP = 3.0, 0.10, 0.75  # exit at 25% below the best (owner 2026-12-30; was 20%)
-CANDLE = 3  # minutes (owner 2026-12-30; was 5)
+CANDLE = 5  # minutes (3 was tried on stored days 2026-12-30 and lost more; owner: back to 5)
 NET = {"NIFTY": 3000, "BANKNIFTY": 1000}  # an entry needs more than this, buying minus selling, in its candle
 FIRST, LAST_ENTRY, CLOSE_OUT = 9 * 60 + 15, 15 * 60 + 20, 15 * 60 + 28
 HANDOVER = 12 * 60 + 15  # the morning job decides candles that end by 12:15, the afternoon job the later ones
@@ -49,7 +49,7 @@ class Index:
         self.name, self.sym, self.prev, self.trade, self.blocked, self.done = name, None, None, None, 0, []
 
     def candle(self, end, ratio, net, high, low, clean):
-        """A 3-minute candle ending at minute `end`. -> None, ("exit", reason) or ("entry", details)."""
+        """A 5-minute candle ending at minute `end`. -> None, ("exit", reason) or ("entry", details)."""
         prev, self.prev = self.prev, ([end, ratio] if clean and ratio is not None else None)
         t = self.trade
         if t:
@@ -191,7 +191,7 @@ class Watch:
             f"Buying minus selling: {t['net']:+,} (limit {NET[x.name]:,})",
             f"Minutes {clock(t['end'] - CANDLE)}-{clock(t['end'] - 1)} (type this in Order Flow to check)",
             f"STOP: if {x.name} future goes {'below' if t['side'] > 0 else 'above'} {t['stop']:,.1f} (now {price:,.1f})",
-            "EXIT message comes when a later 3-minute candle is 25% or more below the best one, or at the stop.", FOOT]))
+            f"EXIT message comes when a later {CANDLE}-minute candle is 25% or more below the best one, or at the stop.", FOOT]))
 
     def leave(self, x, why, at):
         t, x.trade = x.trade, None
