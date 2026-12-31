@@ -196,6 +196,21 @@ def documents(tags):
     shutil.rmtree("work", ignore_errors=True)
 
 
+def save_report(tries=4):
+    """INC-20261231-129: one refused upload failed a finished five-minute check.  GitHub's own reason is kept in the log."""
+    for k in range(1, tries + 1):
+        r = gh("release", "upload", "option-check", "option_check.json", "--clobber")
+        if not r.returncode:
+            return
+        err = r.stderr.decode(errors="replace").strip()
+        log(f"save attempt {k}: {err[-160:]}")
+        if "rate limit" in err.lower():      # same rule as documents(): never ask again before the reset
+            raise RuntimeError("cannot save the report: rate limit")
+        if k < tries:
+            time.sleep(20 * k)
+    raise RuntimeError("cannot save the report: " + err[-100:])
+
+
 def main():
     holidays, specials = calendar()
     names, tags = stored_assets()
@@ -213,8 +228,7 @@ def main():
         json.dump({**rep, "checked_at": now().isoformat(timespec="seconds"), "message": text}, f, indent=1)
     if gh("release", "view", "option-check").returncode:
         subprocess.run(["gh", "release", "create", "option-check", "--title", "option-check", "--notes", "Counts only (D43).", "--latest=false"], check=True)
-    if gh("release", "upload", "option-check", "option_check.json", "--clobber").returncode:
-        raise RuntimeError("cannot save the report")
+    save_report()
     if text != previous:
         alert(text)
     return 0
