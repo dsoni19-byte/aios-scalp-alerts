@@ -1,0 +1,49 @@
+name: trap-boom
+
+# Bank Nifty TRAP BOOM -> private Telegram channel ALGO. ALERT ONLY, never orders. Back-tested, NOT proven.
+# NOT switched on yet (1 Jan 2027: trial only). Planned: two starts each weekday from cron-job.org: 09:10 IST mode=watch (most days ends by 09:19), 15:05 IST mode=exit (sell reminder, only on signal days).
+# dry_run is "1" unless the starter says "0", so a start by hand prints and sends nothing.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "watch, exit, or trial (both once, never sends)"
+        default: "watch"
+      dry_run:
+        description: "0 = send to Telegram, anything else = print only"
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trap-boom-${{ inputs.mode }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: fetch the encrypted Dhan token (kept current by the private token-keeper repo)
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+        run: |
+          mkdir -p state
+          gh api -H "Accept: application/vnd.github.raw" repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc > state/token.enc
+          test -s state/token.enc
+      - name: trap boom
+        env:
+          MODE: ${{ inputs.mode }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          STATE_DIR: ${{ github.workspace }}/state
+          DHAN_CLIENT_ID: ${{ secrets.DHAN_CLIENT_ID }}
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          ALGO_CHAT_ID: ${{ vars.ALGO_CHAT_ID }}
+        run: python trap_boom/trap_boom.py
