@@ -5,7 +5,7 @@ at each minute.  One request covers ONE day (Dhan's documented limit, read 2026-
 Mon-Tue, Wed-Thu or Fri.  History: Dhan answered for Dec 2021 on 2026-12-04.
 
 Output: one file per underlying and chunk, <UL>_<from>_<to>.json.gz.enc (Fernet, TOKEN_ENC_KEY), stored as an asset of release option-store-<year>.
-The reply arrays are kept exactly as returned.  The list of existing assets IS the progress record, so a re-run never repeats a stored chunk.
+The reply arrays are kept as returned, except rows with index price 0 (false rows, INC-20270101-135): left out and counted in doc["left_out"].  The list of existing assets IS the progress record, so a re-run never repeats a stored chunk.
 A chunk is stored only when every request (42 per day) got a success reply and at least one holds rows; otherwise it is left for a later run.
 A stored chunk is NOT a completeness-verified record: check it with option_store_fetch.py.
 
@@ -167,10 +167,18 @@ class Dhan:
         return None, code
 
 
+def real_rows(d):
+    """-> (reply arrays without rows whose index price is 0 or empty, rows left out).  Dhan sent such rows for SENSEX on 2026-12-07 with a strike 17,000
+    points away.  Call only when every array has the same length."""
+    keep = [i for i, sp in enumerate(d.get("spot") or []) if sp and sp > 0]
+    out = len(d.get("spot") or []) - len(keep)
+    return ({c: [v[i] for i in keep] if v else v for c, v in d.items()} if out else d), out
+
+
 def fetch_chunk(dhan, ul, lo, hi):
     """-> (document, None) or (None, reason)."""
     sid, seg, flag = UNDERLYINGS[ul]
-    series, rows = {}, 0
+    series, rows, left_out = {}, 0, 0
     days = [(lo + dt.timedelta(days=i)).isoformat() for i in range((hi - lo).days + 1)]
     wanted = [(off, side, kind, day) for off in OFFSETS for side, kind in (("ce", "CALL"), ("pe", "PUT")) for day in days]
 
@@ -191,6 +199,8 @@ def fetch_chunk(dhan, ul, lo, hi):
         n = len(d.get("timestamp") or [])
         if n and any(len(d.get(f) or []) != n for f in FIELDS):
             return None, "field_length_mismatch"
+        d, out = real_rows(d) if n else (d, 0)
+        n, left_out = n - out, left_out + out
         key = f"{side}|{off}"
         series.setdefault(key, None)
         if n:   # one reply per day, in day order: joined, values untouched
@@ -201,7 +211,8 @@ def fetch_chunk(dhan, ul, lo, hi):
     if not rows:
         return None, "no_rows"
     return {"underlying": ul, "from": lo.isoformat(), "to": hi.isoformat(), "expiry_flag": flag, "expiry_code": 1, "interval": 1,
-            "fetched_at": now().isoformat(timespec="seconds"), "rows": rows, "series": series}, None
+            "fetched_at": now().isoformat(timespec="seconds"), "rows": rows, "series": series,
+            **({"left_out": {"index price 0": left_out}} if left_out else {})}, None
 
 
 def alert(text):

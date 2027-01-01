@@ -1,0 +1,114 @@
+# Exchange-PUBLISHED trading-holiday calendar (read by src/confirm_holiday.py).  Non-secret.
+#
+# WHAT THIS IS: the dates the exchange has announced as weekday closures, kept IN ADVANCE so a holiday can be confirmed the same day
+# instead of waiting two days for OI Pulse's next-session stamp (INC-20261012-60: 2026-11-10 was counted as 2,247 missing records for
+# two days because the only confirmation route needed data that is published one day after the NEXT session).
+#
+# WHAT THIS IS NOT: an exclusion.  An entry here excuses NOTHING by itself.  src/confirm_holiday.py writes a date to
+# config/market_holidays.yaml (the only file that excuses a missing record) only if this calendar lists it with at least two independent
+# sources AND Dhan returns 0 candles for BANKNIFTY, NIFTY and SENSEX AND a control date still returns data afterwards.  The OI Pulse
+# next-session check then runs as soon as it can (src/confirm_holiday.recheck_pending_holidays) and a contradiction is printed loudly.
+# The calendar does not list weekend special sessions as holidays; a weekend special session (e.g. Muhurat) is handled in market_holidays.yaml
+# `special_sessions` only after Dhan data for it is verified.
+#
+# PROVENANCE (stated plainly): read 2026-11-11 from broker publications that restate NSE's published list; NSE's own circular PDF was NOT
+# retrieved (same provenance as every earlier 2026 entry in market_holidays.yaml).  Add the next year's list in December from the NSE
+# circular when it is published; an expired list means nothing is pre-confirmable and the old two-day wait applies (that is the safe default).
+
+retrieved: "2026-12-25"
+holidays:
+  - date: "2026-11-10"
+    name: "Diwali Balipratipada"
+    sources:
+      - "https://www.angelone.in/nse-holidays"
+      - "https://www.indmoney.com/blogs/stocks/nse-holidays"
+      - "https://upstox.com/stocks-market/nse-holidays/"
+  - date: "2026-11-24"
+    name: "Prakash Gurpurb Sri Guru Nanak Dev"
+    sources:
+      - "https://www.angelone.in/nse-holidays"
+      - "https://www.indmoney.com/blogs/stocks/nse-holidays"
+      - "https://upstox.com/stocks-market/nse-holidays/"
+  - date: "2026-12-25"
+    name: "Christmas"
+    sources:
+      - "https://www.angelone.in/nse-holidays"
+      - "https://www.indmoney.com/blogs/stocks/nse-holidays"
+      - "https://upstox.com/stocks-market/nse-holidays/"
+  # 2027: read 2026-12-25 from four sites that agree on all ten dates; two cite NSE's circulars of 2026-12-22 (NSE/CMTR/78111, NSE/FAOP/78112). The circular PDFs themselves could not be opened
+  # (NSE site timed out); a web search summary of them gives the same dates. 2027-10-29 also has a Muhurat session, time not announced: add it under special_sessions when NSE announces it.
+  - date: "2027-01-26"
+    name: "Republic Day"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-03-10"
+    name: "Id-Ul-Fitr (Ramadan Eid)"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-03-22"
+    name: "Holi"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-03-26"
+    name: "Good Friday"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-04-14"
+    name: "Dr. Baba Saheb Ambedkar Jayanti"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-04-15"
+    name: "Shri Ram Navami"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-04-19"
+    name: "Shri Mahavir Jayanti"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-05-17"
+    name: "Bakri Id"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-06-16"
+    name: "Muharram"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+  - date: "2027-10-29"
+    name: "Diwali Laxmi Pujan"
+    sources:
+      - "https://algotest.in/blog/share-market-holiday/"
+      - "https://finvezto.com/nse-holidays"
+      - "https://www.quantsapp.com/stock-market-holidays/2027"
+
+# SPECIAL SESSIONS announced by the exchange (the Diwali Muhurat session every year, a Budget Sunday).  `first`/`last` are the 1-minute CANDLE
+# stamps (a session 14:20-15:30 has candles 14:20..15:29).  src/confirm_holiday.confirm_special_session records an entry in market_holidays.yaml
+# `special_sessions` only after the session is over AND Dhan returns exactly this window for all three indices.  EVERY YEAR, when NSE announces the
+# Muhurat date and timing (a circular, usually in the week before Diwali), add the entry here with at least two sources.
+special_sessions:
+  - date: "2026-11-08"
+    name: "Diwali Laxmi Pujan - Muhurat trading (Sunday)"
+    first: "14:20"
+    last: "15:29"
+    sources:
+      - "https://www.angelone.in/nse-holidays"
+      - "https://upstox.com/stocks-market/nse-holidays/"
+      - "SAHI broker mail 2026-11-08: Sunday 8 November 2026, 2:20 PM - 3:30 PM (owner inbox)"
+      - "Dhan broker mail 2026-11-07: Muhurat Trading Sunday 8 November 2026 from 02:20 PM (owner inbox)"

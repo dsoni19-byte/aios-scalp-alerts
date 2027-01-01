@@ -13,7 +13,7 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from option_store import FIELDS, IST, UNDERLYINGS, WORKERS, alert, fernet, gh, log, now, store, stored_assets
+from option_store import FIELDS, IST, UNDERLYINGS, WORKERS, alert, fernet, gh, log, now, real_rows, store, stored_assets
 
 STATE_TAG = "option-refill"
 COLUMNS = ["timestamp"] + FIELDS
@@ -130,6 +130,7 @@ def refill_file(dhan, doc, wanted, specials):
         n = len(d.get("timestamp") or [])
         if n and any(len(d.get(f) or []) != n for f in FIELDS):
             return None
+        d = real_rows(d)[0] if n else d   # a row with index price 0 is a false row: the minute stays missing
         doc["series"][key], added, differs = merge(doc["series"].get(key), d, day, specials)
         got["added"] += added
         got["differs"] += differs

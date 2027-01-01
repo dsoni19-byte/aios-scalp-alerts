@@ -2,8 +2,9 @@
 
 Expected: every chunk option_store.py can build, every weekday in it that market_holidays.yaml does not list as a holiday, and 375 one-minute rows
 09:15-15:29 (or the listed special-session count) for every one of the 42 series.  Zero tolerance: any shortfall without a listed holiday means INCOMPLETE.
+A date the exchange announced as a holiday (exchange_published_holidays.yaml, two or more sources) counts as one only when no index has a row that day.
 A file whose dates are all listed holidays is not expected.  A weekday with no rows for ANY index and no listed holiday is reported separately as "probably a holiday, not confirmed" and still blocks "complete".
-Rows are counted, prices are not judged.  Only dates and counts leave this job.  Full report: asset option_check.json of release option-check.
+Rows are counted, prices are not judged, except: a row with index price 0 is a false row (INC-20270101-135), counted as missing and reported.  Only dates and counts leave this job.  Full report: asset option_check.json of release option-check.
 A message is sent only when the counts differ from the previous report.
 """
 import collections
@@ -41,10 +42,27 @@ def calendar():
     return holidays, specials
 
 
+def published_holidays():
+    """Dates the exchange announced, known before the day (INC-20261225-122).  Needs two sources; a missing file fails the run."""
+    with open(os.path.join(HERE, "exchange_published_holidays.yaml"), encoding="utf-8") as f:
+        c = yaml.safe_load(f) or {}
+    return {str(h["date"]) for h in c.get("holidays") or [] if len(h.get("sources") or []) >= 2}
+
+
+def zero_index_rows(series):
+    """-> {date: rows whose index price is 0 or empty}."""
+    s = series or {}
+    return collections.Counter(dt.datetime.fromtimestamp(t, IST).date().isoformat()
+                               for t, sp in zip(s.get("timestamp") or [], s.get("spot") or []) if not sp or sp <= 0)
+
+
 def minutes_by_day(series, specials):
     """-> {date: distinct session minutes present} for one series."""
     got = collections.defaultdict(set)
-    for t in (series or {}).get("timestamp") or []:
+    times = (series or {}).get("timestamp") or []
+    for t, sp in zip(times, (series or {}).get("spot") or [1] * len(times)):
+        if not sp or sp <= 0:   # a false row does not fill a minute
+            continue
         m = dt.datetime.fromtimestamp(t, IST)
         day, hm = m.date().isoformat(), m.strftime("%H:%M")
         windows, _ = specials.get(day, ([("09:15", "15:29")], 375))
@@ -85,9 +103,9 @@ def other_index_rows(doc):
     return dict(bad)
 
 
-def assess(docs, expected_chunks, holidays, specials):
+def assess(docs, expected_chunks, holidays, specials, published=frozenset()):
     """docs: iterable of stored documents.  expected_chunks: set of (underlying, from, to)."""
-    seen, per_day, twice, foreign, other_src = set(), {}, collections.Counter(), collections.Counter(), collections.Counter()
+    seen, per_day, twice, foreign, other_src, zero = set(), {}, *(collections.Counter() for _ in range(4))
     for doc in docs:
         ul = doc["underlying"]
         seen.add((ul, doc["from"], doc["to"]))
@@ -96,6 +114,8 @@ def assess(docs, expected_chunks, holidays, specials):
         for v in doc["series"].values():
             for day, n in conflicting_minutes(v).items():
                 twice[(ul, day)] += n
+            for day, n in zero_index_rows(v).items():
+                zero[(ul, day)] += n
         for day, n in other_index_rows(doc).items():
             foreign[(ul, day)] += n
         d, end = dt.date.fromisoformat(doc["from"]), dt.date.fromisoformat(doc["to"])
@@ -103,6 +123,7 @@ def assess(docs, expected_chunks, holidays, specials):
             per_day[(ul, d.isoformat())] = [c.get(d.isoformat(), 0) for c in counts.values()]
             d += dt.timedelta(days=1)
     any_rows = {day for (_, day), c in per_day.items() if any(c)}
+    holidays = holidays | {d for d in published if d not in any_rows}   # an announced holiday never hides a day that has data
     no_contracts = {x for x in expected_chunks - seen
                     if x[0] == "SENSEX" and NO_SENSEX_OPTIONS[0] <= x[1] and x[2] <= NO_SENSEX_OPTIONS[1]}
     expected_chunks = expected_chunks - no_contracts
@@ -143,10 +164,11 @@ def assess(docs, expected_chunks, holidays, specials):
                 r["complete_days"] += 1
         r["conflicting_days"] = {day: n for (u, day), n in sorted(twice.items()) if u == ul}
         r["other_index_days"] = {day: n for (u, day), n in sorted(foreign.items()) if u == ul}
+        r["zero_index_days"] = {day: n for (u, day), n in sorted(zero.items()) if u == ul}
         r["other_source_rows"] = other_src[ul]
         out["indices"][ul] = r
     out["complete"] = not out["not_stored"] and all(not (r["no_data_any_index"] or r["missing_days"] or r["short_days"] or r["conflicting_days"]
-                                                          or r["other_index_days"]) for r in out["indices"].values())
+                                                          or r["other_index_days"] or r["zero_index_days"]) for r in out["indices"].values())
     return out
 
 
@@ -169,6 +191,8 @@ def message(rep):
             line += f" Of the rows present, {r['other_source_rows']} come from another source, not Dhan."
         if r.get("other_index_days"):
             line += f" Wrong rows from another index: {sum(r['other_index_days'].values())} on {len(r['other_index_days'])} days."
+        if r.get("zero_index_days"):
+            line += f" False rows with index price 0: {sum(r['zero_index_days'].values())} on {len(r['zero_index_days'])} days."
         lines.append(line)
     if rep.get("no_contracts"):
         lines.append(f"Left out: {len(rep['no_contracts'])} SENSEX files before 15 May 2023. BSE had no SENSEX options then, so there is nothing to collect.")
@@ -216,7 +240,7 @@ def main():
     names, tags = stored_assets()
     expected = {(ul, lo.isoformat(), hi.isoformat()) for lo, hi in chunks(now().date()) for ul in UNDERLYINGS}
     log(f"checking {len(names)} stored files")
-    rep = assess(documents(tags), expected, holidays, specials)
+    rep = assess(documents(tags), expected, holidays, specials, published_holidays())
     text = message(rep)
     log(text)
     old = gh("release", "download", "option-check", "-p", "option_check.json", "-O", "-")
