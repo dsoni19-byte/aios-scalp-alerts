@@ -1,0 +1,42 @@
+name: nk-hedge
+
+# Nifty-Sensex hedge (our version) -> private Telegram channel ALGO. ALERT ONLY, never orders. Back-tested, NOT proven.
+# TRIAL ONLY (owner, 2 Jan 2027): one print-only run on Monday 4 Jan 2027. DRY_RUN is fixed to "1" and the job is given no Telegram key, so it cannot send. Daily messages are NOT switched on.
+# Remove the schedule line after the trial.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "56 3 4 1 *"   # 09:26 IST on 4 January; the year is checked below
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nk-hedge
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install requests cryptography
+      - name: fetch the encrypted Dhan token (kept current by the private token-keeper repo)
+        env:
+          GH_TOKEN: ${{ secrets.KEEPER_READ_PAT }}
+        run: |
+          mkdir -p state
+          gh api -H "Accept: application/vnd.github.raw" repos/dsoni19-byte/dhan-token-keeper/contents/state/token.enc > state/token.enc
+          test -s state/token.enc
+      - name: nifty sensex hedge
+        env:
+          DRY_RUN: "1"
+          STATE_DIR: ${{ github.workspace }}/state
+          TOKEN_ENC_KEY: ${{ secrets.TOKEN_ENC_KEY }}
+        run: |
+          if [ "$(date +%Y)" != "2027" ]; then echo "trial is over"; exit 0; fi
+          python nk_hedge/nk_hedge.py
